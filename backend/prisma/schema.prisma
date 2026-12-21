@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+  ABANDONED
+}
+
+model User {
+  id             String   @id @default(uuid())
+  name           String
+  email          String   @unique
+  passwordHash   String
+  role           Role     @default(FAN)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  createdMatches Match[]  @relation("CreatedMatches")
+
+  @@map("users")
+}
+
+model Match {
+  id          String      @id @default(uuid())
+  title       String
+  teamA       String
+  teamB       String
+  venue       String
+  scheduledAt DateTime
+  status      MatchStatus @default(SCHEDULED)
+  overs       Int         @default(20)
+  createdById String?
+  createdBy   User?       @relation("CreatedMatches", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([status])
+  @@index([scheduledAt])
+  @@map("matches")
+}
