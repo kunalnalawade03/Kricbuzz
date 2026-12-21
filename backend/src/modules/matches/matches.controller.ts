@@ -61,7 +61,7 @@ export async function getMatchBallsController(
     }
 
     const rawLimit = req.query.limit;
-    let limit: number | undefined;
+    let limit = 500;
     if (rawLimit !== undefined) {
       const parsedLimit = Number(rawLimit);
       if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 500) {
@@ -72,8 +72,11 @@ export async function getMatchBallsController(
       limit = parsedLimit;
     }
 
-    const balls = await getBallsSince(req.params.id, since, limit);
-    res.status(200).json({ balls });
+    // Fetch one extra row to determine whether more deliveries exist beyond this page.
+    const rows = await getBallsSince(req.params.id, since, limit + 1);
+    const hasMore = rows.length > limit;
+    const balls = hasMore ? rows.slice(0, limit) : rows;
+    res.status(200).json({ balls, hasMore });
   } catch (err) {
     next(err);
   }

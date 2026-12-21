@@ -141,14 +141,22 @@ describe('Matches API & PostgreSQL integration tests', () => {
     const allRes = await request(app).get(`/api/matches/${TEST_MATCH_ID}/balls?since=0`);
     expect(allRes.status).toBe(200);
     expect(allRes.body.balls.map((b: { seq: number }) => b.seq)).toEqual([1, 2, 3]);
+    expect(allRes.body.hasMore).toBe(false);
+
+    const pagedRes = await request(app).get(`/api/matches/${TEST_MATCH_ID}/balls?since=0&limit=2`);
+    expect(pagedRes.status).toBe(200);
+    expect(pagedRes.body.balls.map((b: { seq: number }) => b.seq)).toEqual([1, 2]);
+    expect(pagedRes.body.hasMore).toBe(true);
 
     const sinceOneRes = await request(app).get(`/api/matches/${TEST_MATCH_ID}/balls?since=1`);
     expect(sinceOneRes.status).toBe(200);
     expect(sinceOneRes.body.balls.map((b: { seq: number }) => b.seq)).toEqual([2, 3]);
+    expect(sinceOneRes.body.hasMore).toBe(false);
 
     const emptyRes = await request(app).get(`/api/matches/${TEST_MATCH_ID}/balls?since=99`);
     expect(emptyRes.status).toBe(200);
     expect(emptyRes.body.balls).toEqual([]);
+    expect(emptyRes.body.hasMore).toBe(false);
 
     const badSinceRes = await request(app).get(`/api/matches/${TEST_MATCH_ID}/balls?since=-1`);
     expect(badSinceRes.status).toBe(400);

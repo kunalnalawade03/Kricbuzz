@@ -154,6 +154,7 @@ export function MatchPage() {
 
   if (!detail) return null;
 
+  const inningsNumberById = new Map(detail.innings.map((i) => [i.id, i.inningsNumber]));
   const { match, scoreboard, simulator } = detail;
 
   return (
@@ -375,6 +376,11 @@ export function MatchPage() {
                       <span className="font-mono font-semibold text-slate-200">
                         {ball.overNumber - 1}.{ball.ballNumber}
                       </span>
+                      {inningsNumberById.has(ball.inningsId) && (
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                          Inn {inningsNumberById.get(ball.inningsId)}
+                        </span>
+                      )}
                       <span>seq #{ball.seq}</span>
                       {!ball.isLegal && (
                         <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
