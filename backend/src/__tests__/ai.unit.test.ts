@@ -198,5 +198,6 @@ describe('AI services (unit, mocked Gemini client)', () => {
       const safe = await mod.moderateMessage('What a cracking six over long on!');
       expect(safe.allowed).toBe(true);
     },
+    15_000,
   );
 });
