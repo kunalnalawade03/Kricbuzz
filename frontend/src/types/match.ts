@@ -1,6 +1,9 @@
 export type MatchStatus = 'SCHEDULED' | 'LIVE' | 'COMPLETED' | 'ABANDONED';
 export type ExtraType = 'WIDE' | 'NO_BALL' | 'BYE' | 'LEG_BYE';
 export type DismissalType = 'BOWLED' | 'CAUGHT' | 'LBW' | 'RUN_OUT' | 'STUMPED';
+export type PredictionBucket = '0-5' | '6-10' | '11+';
+export type PredictionStatus = 'OPEN' | 'LOCKED' | 'SETTLED';
+export type CommentaryStatus = 'PENDING' | 'GENERATED' | 'FAILED';
 
 export interface BatterStats {
   name: string;
@@ -48,6 +51,13 @@ export interface ScoreboardSummary {
   overByOver: OverSummary[];
 }
 
+export interface BallAiCommentary {
+  text: string | null;
+  status: CommentaryStatus;
+  errorMessage?: string | null;
+  generatedAt?: string | null;
+}
+
 export interface BallRecord {
   id: string;
   matchId: string;
@@ -64,6 +74,7 @@ export interface BallRecord {
   batsman: string;
   bowler: string;
   commentary: string;
+  aiCommentary?: BallAiCommentary | null;
   createdAt: string;
 }
 
@@ -118,6 +129,58 @@ export interface MatchDetailResponse {
   };
 }
 
+export interface PredictionRecord {
+  id: string;
+  userId: string;
+  matchId: string;
+  inningsNumber: number;
+  overNumber: number;
+  bucket: PredictionBucket;
+  status: PredictionStatus;
+  actualRuns: number | null;
+  actualBucket: PredictionBucket | null;
+  pointsAwarded: number | null;
+  createdAt: string;
+  settledAt: string | null;
+}
+
+export interface PredictionContextResponse {
+  matchId: string;
+  currentInnings: number;
+  oversLimit: number;
+  eligibleOver: number | null;
+  isOpen: boolean;
+  predictions: PredictionRecord[];
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  totalPoints: number;
+  correctPredictions: number;
+  totalPredictions: number;
+  settledPredictions: number;
+  accuracy: number;
+}
+
+export interface ChatMessageItem {
+  id: string;
+  matchId?: string;
+  userId: string;
+  user: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface CommentaryItem {
+  seq: number;
+  matchId: string;
+  text: string | null;
+  status: 'PENDING' | 'GENERATED' | 'FAILED';
+  error?: string;
+}
+
 export interface WsBallMessage {
   type: 'ball';
   seq: number;
@@ -139,3 +202,52 @@ export interface WsBallMessage {
   replayed?: boolean;
   scoreboard?: ScoreboardSummary;
 }
+
+export type WsMatchEventMessage =
+  | {
+      type: 'prediction_submitted';
+      matchId: string;
+      innings: number;
+      over: number;
+      predictionCount: number;
+    }
+  | {
+      type: 'prediction_locked';
+      matchId: string;
+      innings: number;
+      over: number;
+      lockedCount: number;
+    }
+  | {
+      type: 'prediction_settled';
+      matchId: string;
+      innings: number;
+      over: number;
+      actualRuns: number;
+      actualBucket: PredictionBucket;
+      settledCount: number;
+    }
+  | {
+      type: 'leaderboard_update';
+      matchId: string;
+      leaderboard: LeaderboardEntry[];
+    }
+  | {
+      type: 'chat_message';
+      matchId: string;
+      message: {
+        id: string;
+        user: string;
+        userId: string;
+        text: string;
+        createdAt: string;
+      };
+    }
+  | {
+      type: 'commentary';
+      seq: number;
+      matchId: string;
+      text: string | null;
+      status: 'GENERATED' | 'FAILED';
+      error?: string;
+    };

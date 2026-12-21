@@ -1,5 +1,5 @@
 import { WebSocket } from 'ws';
-import type { WsBallMessage } from './events';
+import type { WsBallMessage, WsMatchEventMessage } from './events';
 
 export type ClientState = 'replaying' | 'live' | 'closed';
 
@@ -123,6 +123,37 @@ export class MatchRoomManager {
       const sent = safeSend(client, serialized, { terminateOnSlowConsumer: true });
       if (sent) {
         client.lastSentSeq = message.seq;
+        sentCount += 1;
+      } else if ((client.state as ClientState) === 'closed') {
+        room.delete(client);
+      }
+    }
+
+    if (room.size === 0) {
+      this.rooms.delete(message.matchId);
+    }
+
+    return sentCount;
+  }
+
+  /**
+   * Fans out non-ball match events (predictions, leaderboard, chat, async AI commentary)
+   * to all open clients subscribed to `message.matchId` without affecting ball sequencing.
+   */
+  public broadcastMatchEvent(message: WsMatchEventMessage): number {
+    const room = this.rooms.get(message.matchId);
+    if (!room || room.size === 0) return 0;
+
+    const serialized = JSON.stringify(message);
+    let sentCount = 0;
+
+    for (const client of [...room]) {
+      if (client.state === 'closed') {
+        room.delete(client);
+        continue;
+      }
+      const sent = safeSend(client, serialized, { terminateOnSlowConsumer: true });
+      if (sent) {
         sentCount += 1;
       } else if ((client.state as ClientState) === 'closed') {
         room.delete(client);

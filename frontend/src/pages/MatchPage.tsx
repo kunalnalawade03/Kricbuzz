@@ -1,9 +1,28 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { AskMatchPanel } from '../components/match/AskMatchPanel';
+import { FanChatPanel } from '../components/match/FanChatPanel';
+import { LeaderboardPanel } from '../components/match/LeaderboardPanel';
+import { PredictionsPanel } from '../components/match/PredictionsPanel';
+import { useAuth } from '../context/AuthContext';
 import { useMatchSocket } from '../hooks/useMatchSocket';
 import { ApiError } from '../services/api';
-import { fetchMatchDetail } from '../services/matchApi';
-import type { BallRecord, MatchDetailResponse, WsBallMessage } from '../types/match';
+import {
+  fetchChatMessages,
+  fetchLeaderboard,
+  fetchMatchDetail,
+  fetchPredictionContext,
+} from '../services/matchApi';
+import type {
+  BallRecord,
+  ChatMessageItem,
+  LeaderboardEntry,
+  MatchDetailResponse,
+  PredictionContextResponse,
+  PredictionRecord,
+  WsBallMessage,
+  WsMatchEventMessage,
+} from '../types/match';
 
 function formatBallBadge(ball: BallRecord): { label: string; className: string } {
   if (ball.wicket) {
@@ -62,12 +81,14 @@ function toBallRecord(msg: WsBallMessage): BallRecord {
     batsman: msg.batsman,
     bowler: msg.bowler,
     commentary: msg.commentary,
+    aiCommentary: msg.replayed ? null : { text: null, status: 'PENDING' },
     createdAt: msg.createdAt,
   };
 }
 
 export function MatchPage() {
   const { id = 'demo' } = useParams<{ id: string }>();
+  const { user } = useAuth();
   const [detail, setDetail] = useState<MatchDetailResponse | null>(null);
   const [balls, setBalls] = useState<BallRecord[]>([]);
   const [initialSeq, setInitialSeq] = useState<number>(0);
@@ -75,6 +96,49 @@ export function MatchPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [inningsNumbers, setInningsNumbers] = useState<Record<string, number>>({});
+
+  // Day 4 states
+  const [predictionContext, setPredictionContext] = useState<PredictionContextResponse | null>(null);
+  const [predictionsLoading, setPredictionsLoading] = useState(true);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+  const [chatMessages, setChatMessages] = useState<ChatMessageItem[]>([]);
+  const [chatLoading, setChatLoading] = useState(true);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  const loadPredictions = useCallback(async () => {
+    try {
+      const data = await fetchPredictionContext(id);
+      setPredictionContext(data);
+    } catch {
+      // Keep prior state if transient refresh fails.
+    } finally {
+      setPredictionsLoading(false);
+    }
+  }, [id]);
+
+  const loadLeaderboard = useCallback(async () => {
+    try {
+      const data = await fetchLeaderboard(id);
+      setLeaderboard(data.leaderboard);
+    } catch {
+      // Keep prior state if transient refresh fails.
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, [id]);
+
+  const loadChat = useCallback(async () => {
+    setChatError(null);
+    try {
+      const data = await fetchChatMessages(id, 50);
+      setChatMessages(data.messages);
+    } catch (err) {
+      setChatError(err instanceof ApiError ? err.message : 'Unable to load fan chat.');
+    } finally {
+      setChatLoading(false);
+    }
+  }, [id]);
 
   const loadInitialMatch = useCallback(async () => {
     setLoading(true);
@@ -110,7 +174,42 @@ export function MatchPage() {
 
   useEffect(() => {
     void loadInitialMatch();
-  }, [loadInitialMatch]);
+    setPredictionsLoading(true);
+    setLeaderboardLoading(true);
+    setChatLoading(true);
+    void loadPredictions();
+    void loadLeaderboard();
+    void loadChat();
+  }, [loadInitialMatch, loadPredictions, loadLeaderboard, loadChat]);
+
+  // Refresh user-specific predictions when logging in or out.
+  useEffect(() => {
+    void loadPredictions();
+  }, [user?.id, loadPredictions]);
+
+  const appendChatMessage = useCallback((incoming: ChatMessageItem) => {
+    setChatMessages((prev) => {
+      if (prev.some((m) => m.id === incoming.id)) {
+        return prev;
+      }
+      return [...prev, incoming].slice(-100);
+    });
+  }, []);
+
+  const handlePredictionSubmitted = useCallback(
+    (prediction: PredictionRecord) => {
+      setPredictionContext((prev) => {
+        if (!prev) return prev;
+        const filtered = prev.predictions.filter((p) => p.id !== prediction.id);
+        return {
+          ...prev,
+          predictions: [prediction, ...filtered],
+        };
+      });
+      void loadLeaderboard();
+    },
+    [loadLeaderboard],
+  );
 
   const handleBall = useCallback((msg: WsBallMessage) => {
     const incoming = toBallRecord(msg);
@@ -128,11 +227,35 @@ export function MatchPage() {
       return [incoming, ...prev].sort((a, b) => b.seq - a.seq).slice(0, 60);
     });
 
+    // Update eligible prediction over immediately as soon as a new over starts.
+    setPredictionContext((prev) => {
+      if (!prev) return prev;
+      const incomingInn = msg.inningsNumber ?? prev.currentInnings;
+      if (incomingInn === prev.currentInnings) {
+        const nextEligible = msg.overNumber + 1;
+        if (prev.eligibleOver !== null && nextEligible > prev.eligibleOver) {
+          const valid = nextEligible <= prev.oversLimit ? nextEligible : null;
+          return {
+            ...prev,
+            eligibleOver: valid,
+            isOpen: valid !== null,
+          };
+        }
+      } else if (incomingInn > prev.currentInnings) {
+        return {
+          ...prev,
+          currentInnings: incomingInn,
+          eligibleOver: msg.overNumber + 1 <= prev.oversLimit ? msg.overNumber + 1 : null,
+          isOpen: msg.overNumber + 1 <= prev.oversLimit,
+        };
+      }
+      return prev;
+    });
+
     setDetail((prev) => {
       if (!prev) return prev;
 
       let nextScoreboard = msg.scoreboard ?? prev.scoreboard;
-      // Fallback update for replayed historical balls that do not include a full scoreboard snapshot.
       if (!msg.scoreboard && prev.scoreboard && msg.inningsNumber === prev.scoreboard.inningsNumber) {
         const nextRuns = prev.scoreboard.runs + msg.runs + msg.extras;
         const nextWickets = msg.wicket ? Math.min(10, prev.scoreboard.wickets + 1) : prev.scoreboard.wickets;
@@ -161,16 +284,71 @@ export function MatchPage() {
     });
   }, []);
 
+  const handleMatchEvent = useCallback(
+    (evt: WsMatchEventMessage) => {
+      switch (evt.type) {
+        case 'commentary': {
+          setBalls((prev) =>
+            prev.map((ball) =>
+              ball.seq === evt.seq
+                ? {
+                    ...ball,
+                    aiCommentary: {
+                      text: evt.text,
+                      status: evt.status,
+                      errorMessage: evt.error ?? null,
+                    },
+                  }
+                : ball,
+            ),
+          );
+          break;
+        }
+
+        case 'chat_message': {
+          appendChatMessage({
+            id: evt.message.id,
+            matchId: evt.matchId,
+            userId: evt.message.userId,
+            user: evt.message.user,
+            text: evt.message.text,
+            createdAt: evt.message.createdAt,
+          });
+          break;
+        }
+
+        case 'leaderboard_update': {
+          setLeaderboard(evt.leaderboard);
+          break;
+        }
+
+        case 'prediction_locked':
+        case 'prediction_settled': {
+          void loadPredictions();
+          break;
+        }
+
+        case 'prediction_submitted': {
+          // Keep leaderboard fresh when new participants join.
+          void loadLeaderboard();
+          break;
+        }
+      }
+    },
+    [appendChatMessage, loadPredictions, loadLeaderboard],
+  );
+
   const { status: wsStatus } = useMatchSocket({
     matchId: id,
     enabled: readyForSocket,
     initialSince: initialSeq,
     onBall: handleBall,
+    onEvent: handleMatchEvent,
   });
 
   if (loading) {
     return (
-      <main className="mx-auto max-w-5xl px-4 py-16 text-center text-sm text-slate-400">
+      <main className="mx-auto max-w-6xl px-4 py-16 text-center text-sm text-slate-400">
         Loading live match scoreboard...
       </main>
     );
@@ -221,7 +399,7 @@ export function MatchPage() {
         : 'border-slate-700 bg-slate-800/60 text-slate-300';
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8 space-y-6">
+    <main className="mx-auto max-w-6xl px-4 py-8 space-y-6">
       {error && (
         <div className="rounded-xl border border-amber-800/70 bg-amber-950/40 px-4 py-2.5 text-sm text-amber-200">
           Sync warning: {error}
@@ -374,6 +552,30 @@ export function MatchPage() {
         </section>
       )}
 
+      {/* Day 4 Interactive Grid: Predictions, Leaderboard, Chat, Ask the Match AI */}
+      <section className="grid gap-5 lg:grid-cols-2">
+        <div className="space-y-5">
+          <PredictionsPanel
+            matchId={id}
+            context={predictionContext}
+            loading={predictionsLoading}
+            onSubmitted={handlePredictionSubmitted}
+            onRefresh={() => void loadPredictions()}
+          />
+          <LeaderboardPanel entries={leaderboard} loading={leaderboardLoading} />
+        </div>
+        <div className="space-y-5">
+          <FanChatPanel
+            matchId={id}
+            messages={chatMessages}
+            loading={chatLoading}
+            loadError={chatError}
+            onMessageAccepted={appendChatMessage}
+          />
+          <AskMatchPanel matchId={id} />
+        </div>
+      </section>
+
       {/* Over-by-over summary */}
       {scoreboard && scoreboard.overByOver.length > 0 && (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/50 p-5">
@@ -408,11 +610,11 @@ export function MatchPage() {
         </section>
       )}
 
-      {/* Ball-by-ball history */}
+      {/* Ball-by-ball history with async AI Commentary */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900/50 p-5">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-            Ball-by-Ball Feed
+            Ball-by-Ball Feed & AI Commentary
           </h2>
           <span className="text-xs text-slate-500">Latest {balls.length} deliveries</span>
         </div>
@@ -426,6 +628,8 @@ export function MatchPage() {
             {balls.map((ball) => {
               const badge = formatBallBadge(ball);
               const inningsNum = inningsNumbers[ball.inningsId];
+              const ai = ball.aiCommentary;
+
               return (
                 <li key={`${ball.matchId}-${ball.seq}`} className="flex items-start gap-3 py-3">
                   <span
@@ -456,6 +660,27 @@ export function MatchPage() {
                       )}
                     </div>
                     <p className="mt-1 text-sm text-slate-200">{ball.commentary}</p>
+
+                    {/* Asynchronous AI Commentary associated strictly by seq */}
+                    {ai?.status === 'GENERATED' && ai.text && (
+                      <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-indigo-800/50 bg-indigo-950/30 px-2.5 py-1.5 text-xs text-indigo-200">
+                        <span className="shrink-0 rounded bg-indigo-500/25 px-1 py-0.5 text-[10px] font-bold text-indigo-300">
+                          AI
+                        </span>
+                        <span>{ai.text}</span>
+                      </div>
+                    )}
+                    {ai?.status === 'PENDING' && (
+                      <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400" />
+                        Generating AI commentary...
+                      </p>
+                    )}
+                    {ai?.status === 'FAILED' && (
+                      <p className="mt-1 text-[11px] text-slate-500 italic">
+                        AI commentary unavailable{ai.errorMessage ? ` (${ai.errorMessage})` : ''}.
+                      </p>
+                    )}
                   </div>
                 </li>
               );

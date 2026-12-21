@@ -33,6 +33,66 @@ export interface WsBallMessage {
   scoreboard?: ScoreboardSummary;
 }
 
+export interface WsLeaderboardEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  totalPoints: number;
+  correctPredictions: number;
+  totalPredictions: number;
+  settledPredictions: number;
+  accuracy: number;
+}
+
+export type WsMatchEventMessage =
+  | {
+      type: 'prediction_submitted';
+      matchId: string;
+      innings: number;
+      over: number;
+      predictionCount: number;
+    }
+  | {
+      type: 'prediction_locked';
+      matchId: string;
+      innings: number;
+      over: number;
+      lockedCount: number;
+    }
+  | {
+      type: 'prediction_settled';
+      matchId: string;
+      innings: number;
+      over: number;
+      actualRuns: number;
+      actualBucket: '0-5' | '6-10' | '11+';
+      settledCount: number;
+    }
+  | {
+      type: 'leaderboard_update';
+      matchId: string;
+      leaderboard: WsLeaderboardEntry[];
+    }
+  | {
+      type: 'chat_message';
+      matchId: string;
+      message: {
+        id: string;
+        user: string;
+        userId: string;
+        text: string;
+        createdAt: string;
+      };
+    }
+  | {
+      type: 'commentary';
+      seq: number;
+      matchId: string;
+      text: string | null;
+      status: 'GENERATED' | 'FAILED';
+      error?: string;
+    };
+
 export function formatBallEvent(event: MatchBallEvent, replayed = false): WsBallMessage {
   const { ball } = event;
   return {

@@ -2,9 +2,11 @@
 
 Production-quality real-time cricket application.
 
-**Current status:** Day 3 — Native WebSocket broadcasting (`/ws?matchId=<id>&since=<seq>`), race-condition-free missed-ball replay from PostgreSQL, heartbeat ping/pong, slow-consumer protection, frontend live WebSocket integration with exponential-backoff reconnect (zero polling), 50-client load test script, plus complete Day 1 auth & Day 2 cricket engine.
+**Current status:** Day 4 — Predictions & live leaderboard (`0-5`, `6-10`, `11+`, server-side locking, idempotent scoring), Fan Chat (PostgreSQL-backed sliding-window 5/10s rate limit across matches + Gemini AI moderation failing closed), AI Commentary async background worker (non-blocking, bounded concurrency, retries), grounded Ask the Match AI assistant, plus complete Day 1 auth, Day 2 cricket engine, and Day 3 WebSockets.
 
-> See [ARCHITECTURE.md](./ARCHITECTURE.md) for sequence diagrams, replay algorithm, race-condition handling, and Redis Pub/Sub scaling design.
+> **AI Setup:** Set `GEMINI_API_KEY` in `backend/.env` (optional: `GEMINI_MODEL`, `GEMINI_TIMEOUT_MS`, `AI_COMMENTARY_ENABLED`, `AI_COMMENTARY_CONCURRENCY`, `AI_COMMENTARY_MAX_RETRIES`) to enable live Gemini moderation, AI commentary, and Ask the Match. Never put `GEMINI_API_KEY` in `frontend/.env`. Without a key, moderation fails closed (`HTTP 503`), commentary records honestly mark `FAILED`, and Ask the Match returns `503` for supported stats questions — no fake AI text is ever fabricated.
+
+> See [ARCHITECTURE.md](./ARCHITECTURE.md) for sequence diagrams, replay algorithm, race-condition handling, prediction/chat/AI flows, and Redis Pub/Sub scaling design.
 
 ## Tech Stack
 
@@ -84,12 +86,12 @@ Using Docker Compose:
 npm run db:up
 ```
 
-Then generate the Prisma client and apply migrations:
+Then generate the Prisma client and apply migrations (including Day 4 `predictions`, `chat_messages`, `chat_attempts`, and `commentaries` tables):
 
 ```bash
 cd backend
 npx prisma generate
-npx prisma migrate dev --name init
+npx prisma migrate deploy
 ```
 
 *(Alternatively, point `DATABASE_URL` in `backend/.env` to any existing PostgreSQL 14+ instance.)*
@@ -122,7 +124,7 @@ npm run build
 - Replays every committed delivery with `seq > since` in ascending order before delivering live events (race-condition-safe queue + gap catch-up).
 - Emits `{ type: "ball", seq, matchId, inningsId, overNumber, ballNumber, runs, ... }` including `scoreboard` on live events.
 
-## Implemented Endpoints (Days 1–2)
+## Implemented Endpoints (Days 1–4)
 
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
@@ -133,17 +135,29 @@ npm run build
 | `GET` | `/api/auth/admin/verify` | JWT (`ADMIN`) | Verifies server-side `ADMIN` role authorization |
 | `GET` | `/api/matches` | Public | Lists matches with live scoreboard summaries |
 | `GET` | `/api/matches/:id` | Public | Returns full match detail, scoreboard, batters/bowler, over-by-over summary, and recent balls |
-| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | Returns `{ balls: [...] }` strictly sorted by `seq ASC` for `seq > since` |
-| `POST` | `/api/matches/:id/simulate` | JWT (`ADMIN`) | Triggers `{ action: "step" | "start" | "stop" }` safely (prevents duplicate simulator loops; `FAN` receives `403`) |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | Returns `{ balls: [...], hasMore }` strictly sorted by `seq ASC` for `seq > since` |
+| `POST` | `/api/matches/:id/simulate` | JWT (`ADMIN`) | Triggers `{ action: "step" \| "start" \| "stop" }` safely (prevents duplicate simulator loops; `FAN` receives `403`) |
+| `GET` | `/api/matches/:id/predictions` | Optional JWT | Upcoming eligible over and caller's predictions |
+| `POST` | `/api/matches/:id/predictions` | JWT | Submits `{ innings, over, bucket: "0-5" \| "6-10" \| "11+" }` before target over starts (DB unique + locked on start) |
+| `GET` | `/api/matches/:id/leaderboard` | Public | Real PostgreSQL-aggregated match leaderboard (deterministic tie-break) |
+| `GET` | `/api/matches/:id/chat` | Public | Recent persisted fan chat messages |
+| `POST` | `/api/matches/:id/chat` | JWT | `{ text }` — 5 msgs/10s DB rate limit (`429`), Gemini moderation (`422` abusive, `503` unavailable), persists & broadcasts |
+| `GET` | `/api/matches/:id/commentary` | Public | Persisted AI commentary statuses (`PENDING`, `GENERATED`, `FAILED`) |
+| `POST` | `/api/matches/:id/ask` | Public | `{ question }` → `{ answer }` grounded strictly in PostgreSQL match stats |
+
+## Prediction & Chat Rules
+
+- **Predictions:** Buckets are exactly `0-5`, `6-10`, `11+`. One prediction per `(userId, matchId, inningsNumber, overNumber)`. Exact bucket = `10 pts`, adjacent = `3 pts`, opposite = `0 pts`. Includes bat runs + all extras. Locks automatically once the first delivery of the target over commits; settles idempotently on over or innings completion.
+- **Fan Chat:** Max **5 attempts per user per 10 seconds** across all matches (PostgreSQL `pg_advisory_xact_lock` + `chat_attempts`). Abusive messages return `HTTP 422 { "error": "Message rejected by content moderation" }` and are never stored or broadcast.
 
 ## Reserved Route Modules (Return `501 Not Implemented`)
 
 - `POST / PATCH / DELETE /api/matches` (JWT + `ADMIN`)
 - `/api/users` (JWT + `ADMIN`)
 - `/api/teams`
-- `/api/commentary`
-- `/api/predictions`
-- `/api/ai`
+- `/api/commentary` (standalone route; match commentary is at `/api/matches/:id/commentary`)
+- `/api/predictions` (standalone route; match predictions are at `/api/matches/:id/predictions`)
+- `/api/ai` (standalone route; grounded Q&A is at `/api/matches/:id/ask`)
 
 ## Role Promotion / Admin Seeding
 

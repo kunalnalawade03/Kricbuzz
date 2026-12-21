@@ -116,3 +116,36 @@ Script: `backend/src/scripts/loadTestWs.ts` (`npm run loadtest:ws` in `backend/`
   1. Publish committed `MatchBallEvent` payloads to channel `krikbuzz:match:<matchId>:balls` (or `krikbuzz:balls`) right after the DB transaction commits.
   2. Subscribe every backend instance to the Redis channel and invoke the existing `rooms.broadcastBall(message)` fan-out.
   3. Keep PostgreSQL as the sole replay source of truth so reconnecting clients can land on *any* replica and still replay missed balls accurately with zero gaps or duplicates.
+
+## 8. Predictions & Automatic Scoring Architecture (Day 4)
+
+- **Data model (`predictions`):** `UNIQUE (userId, matchId, inningsNumber, overNumber)` guarantees one prediction per user per over even under concurrent parallel requests (`P2002` → `HTTP 409`).
+- **Concurrency control:** Both `submitPrediction` and `matchSimulator.simulateNextBall` acquire a row-level lock (`SELECT "id" FROM "innings" WHERE "id" = $id FOR UPDATE`) inside `prisma.$transaction`, preventing any prediction from slipping in as `OPEN` once the target over's first delivery commits.
+- **Lifecycle:** `OPEN` (before target over starts) → `LOCKED` (atomically when the first delivery of the target over commits, including illegal wides/no-balls; future never-started overs are also locked if an innings ends early) → `SETTLED` (after 6 legal balls complete the over, or for a started-but-incomplete final over when an innings ends early).
+- **Idempotent settlement:** `settleOverPredictions` runs inside `prisma.$transaction`, aggregates `SUM(runs + extras)` strictly from persisted `Ball` rows (zero deliveries = never settled), and updates only rows matching `status IN ('OPEN', 'LOCKED') AND settledAt IS NULL`.
+- **Leaderboard:** `GET /api/matches/:id/leaderboard` aggregates directly in PostgreSQL (`SUM`, `COUNT(*) FILTER`) with deterministic tie-breaking (`totalPoints DESC`, `correctPredictions DESC`, `accuracy DESC`, `name ASC`, `userId ASC`).
+- **Realtime events:** `matchEventPublisher` broadcasts `prediction_submitted`, `prediction_locked`, `prediction_settled`, and `leaderboard_update` over `/ws` without touching the `'ball'` event contract.
+
+## 9. Fan Chat, Rate Limiting & AI Moderation Flow
+
+1. Client calls `POST /api/matches/:id/chat` with `{ text }` + JWT.
+2. **PostgreSQL sliding-window rate limiter (`chat_attempts`):** Inside `prisma.$transaction`, acquires `pg_advisory_xact_lock(hashtextextended($userId, 0))`, counts attempts across **all matches** in the last 10 seconds using PostgreSQL `NOW()`, returns `HTTP 429` with `Retry-After` if `>= 5`, otherwise records the attempt **before** moderation (blocking abusive spam floods from hitting Gemini).
+3. **Server-side Gemini moderation:** Returns strict JSON `{ allowed, reason }` validated by Zod (`responseMimeType: 'application/json'`). Fails **closed** (`HTTP 503`) if unconfigured, timed out, errored, or malformed.
+4. Abusive content returns exact `HTTP 422 { "error": "Message rejected by content moderation" }` — never persisted, never broadcast.
+5. Accepted messages persist in `chat_messages` and broadcast `{ type: "chat_message", matchId, message }` only after DB commit.
+
+## 10. Non-Blocking AI Commentary & Grounded Ask the Match
+
+- **AI Commentary (`commentaries`):** `matchSimulator` invokes `commentaryQueue.enqueue(...)` **after** emitting `'ball'` on the event bus. `CommentaryQueue` defers via `queueMicrotask` (so live WebSocket `'ball'` broadcast always fires first), enforces bounded concurrency (`AI_COMMENTARY_CONCURRENCY`) and transient retries (`AI_COMMENTARY_MAX_RETRIES`), enforces `UNIQUE (ballId)` and `UNIQUE (matchId, seq)`, and emits `{ type: "commentary", seq, matchId, text, status }`. When Gemini is unconfigured or fails, rows are marked `FAILED` honestly with a sanitized error message — never fabricated hardcoded text.
+- **Ask the Match (`POST /api/matches/:id/ask`):** `classifyMatchQuestion` detects intent → `getVerifiedMatchStats` queries PostgreSQL and computes exact numerical results in backend code → `buildGroundedContext` packages ONLY verified facts (refusing out-of-scope or empty-data queries immediately without calling Gemini) → sends `{ question, verifiedFacts }` to Gemini with strict JSON schema validation (`{ answer, supported }`).
+
+## 11. Day 4 WebSocket Event Contracts
+
+All non-ball events share the existing `/ws?matchId=<id>&since=<seq>` room hub without altering `{ type: "ball", seq, ... }`:
+
+- `prediction_submitted`: `{ type, matchId, innings, over, predictionCount }`
+- `prediction_locked`: `{ type, matchId, innings, over, lockedCount }`
+- `prediction_settled`: `{ type, matchId, innings, over, actualRuns, actualBucket, settledCount }`
+- `leaderboard_update`: `{ type, matchId, leaderboard: [{ rank, userId, name, totalPoints, correctPredictions, totalPredictions, settledPredictions, accuracy }] }`
+- `chat_message`: `{ type, matchId, message: { id, user, userId, text, createdAt } }`
+- `commentary`: `{ type, seq, matchId, text, status: "GENERATED" | "FAILED", error? }`

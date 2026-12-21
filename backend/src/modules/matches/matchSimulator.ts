@@ -10,10 +10,17 @@ import {
   isInningsComplete,
 } from '../../cricket/scoreCalculator';
 import type { DeliveryOutcome, MatchBallEvent } from '../../cricket/types';
+import { matchEventPublisher } from '../../realtime/matchEventPublisher';
 import { AppError } from '../../utils/errors';
+import { commentaryQueue } from '../ai/commentaryQueue';
 import { createBallRecord, getBallsForInnings, getLastSequenceNumber } from './ballService';
 import { createInnings, getActiveInnings, updateInningsTotals } from './inningsService';
 import { ensureDemoMatch } from './matchService';
+import {
+  lockPredictionsForOverInTx,
+  lockRemainingPredictionsForInningsInTx,
+  settleOverPredictions,
+} from '../predictions/predictionService';
 
 interface ActiveMatchMemoryState {
   lastSeq: number;
@@ -84,7 +91,7 @@ class MatchSimulator extends EventEmitter {
     try {
       const continuous = options?.continuous ?? matchId === env.DEMO_MATCH_ID;
 
-      const event = await prisma.$transaction(async (tx) => {
+      const txResult = await prisma.$transaction(async (tx) => {
         const match = await tx.match.findUnique({ where: { id: matchId } });
         if (!match) {
           throw new AppError(404, `Match not found: ${matchId}`, { code: 'MATCH_NOT_FOUND' });
@@ -102,6 +109,10 @@ class MatchSimulator extends EventEmitter {
             tx,
           );
         }
+
+        // Row-level lock serializes prediction submission against starting a new over.
+        await tx.$queryRaw`SELECT "id" FROM "innings" WHERE "id" = ${innings.id} FOR UPDATE`;
+        innings = (await tx.innings.findUnique({ where: { id: innings.id } })) ?? innings;
 
         let target: number | null = null;
         if (innings.inningsNumber % 2 === 0) {
@@ -191,6 +202,8 @@ class MatchSimulator extends EventEmitter {
         });
 
         const position = getNextDeliveryPosition(innings.legalBalls);
+        const isFirstBallOfOver = !existingBalls.some((b) => b.overNumber === position.overNumber);
+
         const outcome =
           options?.forcedOutcome ??
           generateDelivery({ batsman: striker, bowler, rng: options?.rng });
@@ -219,6 +232,15 @@ class MatchSimulator extends EventEmitter {
           },
           tx,
         );
+
+        // Lock OPEN predictions atomically inside the transaction when the over starts.
+        const lockedCount = isFirstBallOfOver
+          ? await lockPredictionsForOverInTx(tx, match.id, innings.inningsNumber, ball.overNumber)
+          : 0;
+
+        if (completedNow) {
+          await lockRemainingPredictionsForInningsInTx(tx, match.id, innings.inningsNumber);
+        }
 
         await updateInningsTotals(
           innings.id,
@@ -274,8 +296,15 @@ class MatchSimulator extends EventEmitter {
           scoreboard,
         };
 
-        return nextEvent;
+        return {
+          event: nextEvent,
+          lockedCount,
+          battingTeam: innings.battingTeam,
+          bowlingTeam: innings.bowlingTeam,
+        };
       });
+
+      const { event } = txResult;
 
       // Keep in-memory state synced with committed database state.
       this.memoryState.set(matchId, {
@@ -289,8 +318,56 @@ class MatchSimulator extends EventEmitter {
         bowler: event.scoreboard.currentBowler.name,
       });
 
-      // Expose committed ball event for Day 3 WebSocket gateway.
+      // Expose committed ball event immediately for WebSocket broadcasting (NEVER wait for AI or settlement).
       this.emit('ball', event);
+
+      if (txResult.lockedCount > 0) {
+        matchEventPublisher.publish({
+          type: 'prediction_locked',
+          matchId: event.matchId,
+          innings: event.inningsNumber,
+          over: event.ball.overNumber,
+          lockedCount: txResult.lockedCount,
+        });
+      }
+
+      // Enqueue non-blocking async AI commentary generation.
+      commentaryQueue.enqueue({
+        ballId: event.ball.id,
+        matchId: event.matchId,
+        seq: event.ball.seq,
+        overNumber: event.ball.overNumber,
+        ballNumber: event.ball.ballNumber,
+        isLegal: event.ball.isLegal,
+        runs: event.ball.runs,
+        extras: event.ball.extras,
+        extraType: event.ball.extraType,
+        wicket: event.ball.wicket,
+        dismissalType: event.ball.dismissalType,
+        batsman: event.ball.batsman,
+        bowler: event.ball.bowler,
+        battingTeam: txResult.battingTeam,
+        bowlingTeam: txResult.bowlingTeam,
+      });
+
+      // Run prediction settlement asynchronously after broadcasting so live ball latency stays minimal.
+      const legalBallsNow = event.scoreboard.legalBalls;
+      const overJustCompleted = event.ball.isLegal && legalBallsNow > 0 && legalBallsNow % 6 === 0;
+      const inningsCompletedNow = event.scoreboard.isCompleted;
+
+      if (overJustCompleted || inningsCompletedNow) {
+        void settleOverPredictions(
+          event.matchId,
+          event.inningsId,
+          event.inningsNumber,
+          event.ball.overNumber,
+        ).catch((err) => {
+          console.error(
+            `[Predictions:${event.matchId}] Auto-settlement failed for seq=${event.ball.seq}:`,
+            err,
+          );
+        });
+      }
 
       return event;
     } finally {

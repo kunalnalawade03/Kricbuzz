@@ -34,35 +34,53 @@ enum DismissalType {
   STUMPED
 }
 
+enum PredictionStatus {
+  OPEN
+  LOCKED
+  SETTLED
+}
+
+enum CommentaryStatus {
+  PENDING
+  GENERATED
+  FAILED
+}
+
 model User {
-  id             String   @id @default(uuid())
+  id             String        @id @default(uuid())
   name           String
-  email          String   @unique
+  email          String        @unique
   passwordHash   String
-  role           Role     @default(FAN)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  createdMatches Match[]  @relation("CreatedMatches")
+  role           Role          @default(FAN)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  createdMatches Match[]       @relation("CreatedMatches")
+  predictions    Prediction[]
+  chatMessages   ChatMessage[]
+  chatAttempts   ChatAttempt[]
 
   @@map("users")
 }
 
 model Match {
-  id             String      @id @default(uuid())
+  id             String        @id @default(uuid())
   title          String
   teamA          String
   teamB          String
   venue          String
   scheduledAt    DateTime
-  status         MatchStatus @default(SCHEDULED)
-  overs          Int         @default(20)
-  currentInnings Int         @default(1)
+  status         MatchStatus   @default(SCHEDULED)
+  overs          Int           @default(20)
+  currentInnings Int           @default(1)
   createdById    String?
-  createdBy      User?       @relation("CreatedMatches", fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy      User?         @relation("CreatedMatches", fields: [createdById], references: [id], onDelete: SetNull)
   innings        Innings[]
   balls          Ball[]
-  createdAt      DateTime    @default(now())
-  updatedAt      DateTime    @updatedAt
+  predictions    Prediction[]
+  chatMessages   ChatMessage[]
+  commentaries   Commentary[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
   @@index([status])
   @@index([scheduledAt])
@@ -107,10 +125,78 @@ model Ball {
   batsman       String
   bowler        String
   commentary    String
+  aiCommentary  Commentary?
   createdAt     DateTime       @default(now())
 
   @@unique([matchId, seq])
   @@index([matchId, seq])
   @@index([inningsId, seq])
   @@map("balls")
+}
+
+model Prediction {
+  id            String           @id @default(uuid())
+  userId        String
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  matchId       String
+  match         Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  inningsNumber Int
+  overNumber    Int
+  bucket        String
+  status        PredictionStatus @default(OPEN)
+  actualRuns    Int?
+  actualBucket  String?
+  pointsAwarded Int?
+  createdAt     DateTime         @default(now())
+  settledAt     DateTime?
+
+  @@unique([userId, matchId, inningsNumber, overNumber])
+  @@index([matchId, inningsNumber, overNumber])
+  @@index([matchId, status])
+  @@index([matchId, userId])
+  @@map("predictions")
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid())
+  matchId   String
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text      String
+  createdAt DateTime @default(now())
+
+  @@index([matchId, createdAt])
+  @@map("chat_messages")
+}
+
+model ChatAttempt {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  matchId   String
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("chat_attempts")
+}
+
+model Commentary {
+  id           String           @id @default(uuid())
+  ballId       String           @unique
+  ball         Ball             @relation(fields: [ballId], references: [id], onDelete: Cascade)
+  matchId      String
+  match        Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  seq          Int
+  text         String?
+  status       CommentaryStatus @default(PENDING)
+  attempts     Int              @default(0)
+  errorMessage String?
+  createdAt    DateTime         @default(now())
+  generatedAt  DateTime?
+
+  @@unique([matchId, seq])
+  @@index([matchId, seq])
+  @@index([status])
+  @@map("commentaries")
 }

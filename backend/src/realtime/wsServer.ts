@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { prisma } from '../config/prisma';
 import { formatBallEvent, type WsBallMessage } from './events';
 import { SimulatorEventBus, type RealtimeEventBus } from './eventBus';
+import { matchEventPublisher } from './matchEventPublisher';
 import {
   DEFAULT_MAX_BUFFERED_BYTES,
   MatchRoomManager,
@@ -90,6 +91,11 @@ export function attachWebSocketServer(
   const unsubscribeBall = eventBus.subscribeBall((event) => {
     const message = formatBallEvent(event, false);
     rooms.broadcastBall(message);
+  });
+
+  // Single subscription for predictions, leaderboard, chat, and async AI commentary events.
+  const unsubscribeMatchEvents = matchEventPublisher.subscribe((event) => {
+    rooms.broadcastMatchEvent(event);
   });
 
   const heartbeatTimer = setInterval(() => {
@@ -295,6 +301,7 @@ export function attachWebSocketServer(
     close: async () => {
       clearInterval(heartbeatTimer);
       unsubscribeBall();
+      unsubscribeMatchEvents();
       server.off('upgrade', handleUpgrade);
 
       for (const client of rooms.getAllClients()) {

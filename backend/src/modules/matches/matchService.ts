@@ -180,6 +180,16 @@ export async function getMatchDetailWithScoreboard(matchId: string) {
       where: { matchId },
       orderBy: { seq: 'desc' },
       take: 24,
+      include: {
+        aiCommentary: {
+          select: {
+            text: true,
+            status: true,
+            errorMessage: true,
+            generatedAt: true,
+          },
+        },
+      },
     }),
   ]);
 

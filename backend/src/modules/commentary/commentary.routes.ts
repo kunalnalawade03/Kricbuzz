@@ -4,7 +4,7 @@ import { notImplemented } from '../../utils/notImplemented';
 
 export const commentaryRouter = Router();
 
-// Future ball-by-ball commentary routes (paired with WebSocket broadcasts later).
+// Reserved legacy scaffold (live per-match AI commentary is served at GET /api/matches/:id/commentary).
 commentaryRouter.get('/:matchId', notImplemented('Match commentary'));
 commentaryRouter.post(
   '/:matchId',
