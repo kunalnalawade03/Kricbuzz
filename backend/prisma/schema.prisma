@@ -19,6 +19,21 @@ enum MatchStatus {
   ABANDONED
 }
 
+enum ExtraType {
+  WIDE
+  NO_BALL
+  BYE
+  LEG_BYE
+}
+
+enum DismissalType {
+  BOWLED
+  CAUGHT
+  LBW
+  RUN_OUT
+  STUMPED
+}
+
 model User {
   id             String   @id @default(uuid())
   name           String
@@ -33,20 +48,69 @@ model User {
 }
 
 model Match {
-  id          String      @id @default(uuid())
-  title       String
-  teamA       String
-  teamB       String
-  venue       String
-  scheduledAt DateTime
-  status      MatchStatus @default(SCHEDULED)
-  overs       Int         @default(20)
-  createdById String?
-  createdBy   User?       @relation("CreatedMatches", fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id             String      @id @default(uuid())
+  title          String
+  teamA          String
+  teamB          String
+  venue          String
+  scheduledAt    DateTime
+  status         MatchStatus @default(SCHEDULED)
+  overs          Int         @default(20)
+  currentInnings Int         @default(1)
+  createdById    String?
+  createdBy      User?       @relation("CreatedMatches", fields: [createdById], references: [id], onDelete: SetNull)
+  innings        Innings[]
+  balls          Ball[]
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 
   @@index([status])
   @@index([scheduledAt])
   @@map("matches")
+}
+
+model Innings {
+  id            String   @id @default(uuid())
+  matchId       String
+  match         Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  inningsNumber Int
+  battingTeam   String
+  bowlingTeam   String
+  totalRuns     Int      @default(0)
+  wickets       Int      @default(0)
+  legalBalls    Int      @default(0)
+  isCompleted   Boolean  @default(false)
+  balls         Ball[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([matchId, inningsNumber])
+  @@index([matchId])
+  @@map("innings")
+}
+
+model Ball {
+  id            String         @id @default(uuid())
+  matchId       String
+  match         Match          @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  inningsId     String
+  innings       Innings        @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+  seq           Int
+  overNumber    Int
+  ballNumber    Int
+  isLegal       Boolean        @default(true)
+  runs          Int            @default(0)
+  extras        Int            @default(0)
+  extraType     ExtraType?
+  wicket        Boolean        @default(false)
+  dismissalType DismissalType?
+  batsman       String
+  bowler        String
+  commentary    String
+  createdAt     DateTime       @default(now())
+
+  @@unique([matchId, seq])
+  @@index([matchId, seq])
+  @@index([inningsId, seq])
+  @@map("balls")
 }

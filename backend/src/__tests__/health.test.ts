@@ -23,12 +23,9 @@ describe('Health and API foundation', () => {
   });
 
   it('reserved future routes return 501 without fake data', async () => {
-    const matchesRes = await request(app).get('/api/matches');
-    expect(matchesRes.status).toBe(501);
-    expect(matchesRes.body).toMatchObject({ code: 'NOT_IMPLEMENTED' });
-
     const teamsRes = await request(app).get('/api/teams');
     expect(teamsRes.status).toBe(501);
+    expect(teamsRes.body).toMatchObject({ code: 'NOT_IMPLEMENTED' });
 
     const commentaryRes = await request(app).get('/api/commentary/match-1');
     expect(commentaryRes.status).toBe(501);

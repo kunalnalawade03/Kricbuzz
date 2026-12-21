@@ -11,6 +11,12 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().default('7d'),
   BCRYPT_SALT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  SIMULATOR_ENABLED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2500),
+  DEMO_MATCH_ID: z.string().trim().min(1).default('demo'),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -22,6 +28,7 @@ if (!parsed.success) {
 
 export const env = {
   ...parsed.data,
+  simulatorEnabled: parsed.data.SIMULATOR_ENABLED ?? parsed.data.NODE_ENV !== 'test',
   corsOrigins: parsed.data.CORS_ORIGIN.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),

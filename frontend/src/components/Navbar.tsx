@@ -23,6 +23,12 @@ export function Navbar() {
         </Link>
 
         <nav className="flex items-center gap-3 text-sm">
+          <Link
+            to="/matches/demo"
+            className="rounded-lg px-3 py-1.5 font-medium text-emerald-300 transition hover:bg-emerald-900/40"
+          >
+            Live Match
+          </Link>
           {user ? (
             <>
               <span className="hidden text-slate-300 sm:inline">

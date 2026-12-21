@@ -2,9 +2,9 @@
 
 Production-quality real-time cricket application.
 
-**Current status:** Day 1 — Project foundation, PostgreSQL + Prisma schema (`User` and `Match`), JWT + bcrypt authentication, `FAN`/`ADMIN` role authorization, `GET /api/health`, reserved API route scaffolds, and automated tests.
+**Current status:** Day 2 — Cricket match engine, automatic live match simulator (`demo`), PostgreSQL ball-by-ball persistence (`Innings` & `Ball` models), accurate scoreboard & replay APIs, frontend live scoreboard (3s polling placeholder for Day 3 WebSockets), unit + real PostgreSQL integration tests, plus full Day 1 foundation & auth.
 
-> No cricket simulator, fake data, or fake API responses are implemented in Day 1.
+> No WebSocket gateway or fake API responses are implemented yet. Day 3 will replace frontend polling with real-time WebSocket delivery broadcasting by subscribing to `matchSimulator.on('ball', ...)`.
 
 ## Tech Stack
 
@@ -115,7 +115,7 @@ npm run test
 npm run build
 ```
 
-## Implemented Endpoints (Day 1)
+## Implemented Endpoints (Days 1–2)
 
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
@@ -124,10 +124,14 @@ npm run build
 | `POST` | `/api/auth/login` | Public | Verifies credentials, returns `{ user, token }` |
 | `GET` | `/api/auth/me` | JWT | Returns authenticated user profile (no `passwordHash`) |
 | `GET` | `/api/auth/admin/verify` | JWT (`ADMIN`) | Verifies server-side `ADMIN` role authorization |
+| `GET` | `/api/matches` | Public | Lists matches with live scoreboard summaries |
+| `GET` | `/api/matches/:id` | Public | Returns full match detail, scoreboard, batters/bowler, over-by-over summary, and recent balls |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | Returns `{ balls: [...] }` strictly sorted by `seq ASC` for `seq > since` |
+| `POST` | `/api/matches/:id/simulate` | JWT (`ADMIN`) | Triggers `{ action: "step" | "start" | "stop" }` safely (prevents duplicate simulator loops; `FAN` receives `403`) |
 
 ## Reserved Route Modules (Return `501 Not Implemented`)
 
-- `/api/matches`
+- `POST / PATCH / DELETE /api/matches` (JWT + `ADMIN`)
 - `/api/users` (JWT + `ADMIN`)
 - `/api/teams`
 - `/api/commentary`
