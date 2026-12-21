@@ -110,6 +110,11 @@ export class DefaultGeminiClient implements GeminiClient {
 
     const timeoutMs = options.timeoutMs ?? env.GEMINI_TIMEOUT_MS;
     const ai = getSdkInstance();
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => {
+      controller.abort(new Error(`Gemini API request timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    abortTimer.unref?.();
 
     try {
       const response = await withTimeout(
@@ -117,6 +122,7 @@ export class DefaultGeminiClient implements GeminiClient {
           model: env.GEMINI_MODEL,
           contents: options.prompt,
           config: {
+            abortSignal: controller.signal,
             ...(options.systemInstruction ? { systemInstruction: options.systemInstruction } : {}),
             ...(options.responseMimeType ? { responseMimeType: options.responseMimeType } : {}),
             ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
@@ -139,6 +145,8 @@ export class DefaultGeminiClient implements GeminiClient {
       return text.trim();
     } catch (err) {
       throw classifyProviderError(err);
+    } finally {
+      clearTimeout(abortTimer);
     }
   }
 }

@@ -350,23 +350,27 @@ class MatchSimulator extends EventEmitter {
         bowlingTeam: txResult.bowlingTeam,
       });
 
-      // Run prediction settlement asynchronously after broadcasting so live ball latency stays minimal.
+      // Settle completed (or early-ended) over AFTER live ball broadcast and commentary enqueue.
+      // Awaiting inside try/catch ensures callers hitting GET /leaderboard immediately after
+      // POST /simulate see settled scores deterministically, without ever failing the simulation.
       const legalBallsNow = event.scoreboard.legalBalls;
       const overJustCompleted = event.ball.isLegal && legalBallsNow > 0 && legalBallsNow % 6 === 0;
       const inningsCompletedNow = event.scoreboard.isCompleted;
 
       if (overJustCompleted || inningsCompletedNow) {
-        void settleOverPredictions(
-          event.matchId,
-          event.inningsId,
-          event.inningsNumber,
-          event.ball.overNumber,
-        ).catch((err) => {
+        try {
+          await settleOverPredictions(
+            event.matchId,
+            event.inningsId,
+            event.inningsNumber,
+            event.ball.overNumber,
+          );
+        } catch (err) {
           console.error(
             `[Predictions:${event.matchId}] Auto-settlement failed for seq=${event.ball.seq}:`,
             err,
           );
-        });
+        }
       }
 
       return event;

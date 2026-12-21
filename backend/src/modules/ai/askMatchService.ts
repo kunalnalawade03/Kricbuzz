@@ -89,7 +89,7 @@ export function classifyMatchQuestion(question: string): QuestionIntent {
   if (/(run rate|crr|scoring rate|runs per over)/.test(q)) {
     return 'run_rate';
   }
-  if (/(last over|previous over|recent over|this over|current over|latest over|what happened in)/.test(q)) {
+  if (/(last over|previous over|recent over|this over|current over|latest over|what happened in|\bover\s+\d+\b|\b\d+(?:st|nd|rd|th)\s+over\b)/.test(q)) {
     return 'last_over';
   }
   if (/(how many extras|total extras|wides|no.?balls|byes|leg.?byes)/.test(q)) {
@@ -252,10 +252,34 @@ export function buildGroundedContext(
     }
 
     case 'last_over': {
+      const lowerQ = question.toLowerCase();
+      const explicitOverMatch =
+        lowerQ.match(/\bover\s+(\d+)\b/) ?? lowerQ.match(/\b(\d+)(?:st|nd|rd|th)\s+over\b/);
+      if (explicitOverMatch) {
+        const requestedNum = Number(explicitOverMatch[1]);
+        const foundOver = active.oversSummary.find((o) => o.overNumber === requestedNum) ?? null;
+        if (!foundOver) {
+          return {
+            supported: false,
+            reason: `Over ${requestedNum} has no recorded deliveries in the current innings yet.`,
+          };
+        }
+        return {
+          supported: true,
+          verifiedFacts: {
+            ...baseMatch,
+            intent,
+            inningsNumber: active.inningsNumber,
+            battingTeam: active.battingTeam,
+            requestedOver: foundOver,
+          },
+        };
+      }
+
       const targetOver =
-        /\bprevious over\b/.test(question.toLowerCase()) && stats.previousOver
+        /\bprevious over\b/.test(lowerQ) && stats.previousOver
           ? stats.previousOver
-          : /\blast completed over\b/.test(question.toLowerCase()) && stats.lastCompletedOver
+          : /\blast completed over\b/.test(lowerQ) && stats.lastCompletedOver
             ? stats.lastCompletedOver
             : stats.lastOver;
 

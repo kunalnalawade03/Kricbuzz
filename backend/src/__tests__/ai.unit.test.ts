@@ -156,6 +156,13 @@ describe('AI services (unit, mocked Gemini client)', () => {
     expect(lastOverCtx.supported).toBe(true);
     expect((lastOverCtx.verifiedFacts?.requestedOver as { runs: number }).runs).toBe(15);
 
+    const explicitOverCtx = buildGroundedContext('How many runs in over 1?', 'last_over', SAMPLE_STATS);
+    expect(explicitOverCtx.supported).toBe(true);
+    expect((explicitOverCtx.verifiedFacts?.requestedOver as { runs: number }).runs).toBe(9);
+
+    const futureOverCtx = buildGroundedContext('What happened in over 9?', 'last_over', SAMPLE_STATS);
+    expect(futureOverCtx.supported).toBe(false);
+
     const unknownBatter = buildGroundedContext(
       'How many runs has MS Dhoni scored?',
       'batter_runs',
