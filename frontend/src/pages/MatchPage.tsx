@@ -6,9 +6,11 @@ import { LeaderboardPanel } from '../components/match/LeaderboardPanel';
 import { PredictionsPanel } from '../components/match/PredictionsPanel';
 import { useAuth } from '../context/AuthContext';
 import { useMatchSocket } from '../hooks/useMatchSocket';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { ApiError } from '../services/api';
 import {
   fetchChatMessages,
+  fetchInningsSummaries,
   fetchLeaderboard,
   fetchMatchDetail,
   fetchPredictionContext,
@@ -16,6 +18,7 @@ import {
 import type {
   BallRecord,
   ChatMessageItem,
+  InningsHighlightSummary,
   LeaderboardEntry,
   MatchDetailResponse,
   PredictionContextResponse,
@@ -23,6 +26,11 @@ import type {
   WsBallMessage,
   WsMatchEventMessage,
 } from '../types/match';
+import {
+  getTeamAbbreviation,
+  loadCachedScorecard,
+  saveCachedScorecard,
+} from '../utils/offlineCache';
 
 function formatBallBadge(ball: BallRecord): { label: string; className: string } {
   if (ball.wicket) {
@@ -89,7 +97,10 @@ function toBallRecord(msg: WsBallMessage): BallRecord {
 export function MatchPage() {
   const { id = 'demo' } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const isOnline = useOnlineStatus();
   const [detail, setDetail] = useState<MatchDetailResponse | null>(null);
+  const [usingCachedScorecard, setUsingCachedScorecard] = useState<string | null>(null);
+  const [inningsSummaries, setInningsSummaries] = useState<InningsHighlightSummary[]>([]);
   const [balls, setBalls] = useState<BallRecord[]>([]);
   const [initialSeq, setInitialSeq] = useState<number>(0);
   const [readyForSocket, setReadyForSocket] = useState(false);
@@ -140,6 +151,15 @@ export function MatchPage() {
     }
   }, [id]);
 
+  const loadSummaries = useCallback(async () => {
+    try {
+      const data = await fetchInningsSummaries(id);
+      setInningsSummaries(data.summaries);
+    } catch {
+      // Optional enhancement; ignore transient failures cleanly.
+    }
+  }, [id]);
+
   const loadInitialMatch = useCallback(async () => {
     setLoading(true);
     setReadyForSocket(false);
@@ -148,6 +168,8 @@ export function MatchPage() {
     try {
       const data = await fetchMatchDetail(id);
       setDetail(data);
+      setUsingCachedScorecard(null);
+      saveCachedScorecard(id, data);
       const map: Record<string, number> = {};
       for (const inn of data.innings) {
         map[inn.id] = inn.inningsNumber;
@@ -162,7 +184,18 @@ export function MatchPage() {
       setInitialSeq(data.match.lastSeq);
       setReadyForSocket(true);
     } catch (err) {
-      if (err instanceof ApiError) {
+      const cached = loadCachedScorecard(id);
+      if (cached) {
+        setDetail(cached.detail);
+        setUsingCachedScorecard(cached.savedAt);
+        const map: Record<string, number> = {};
+        for (const inn of cached.detail.innings) {
+          map[inn.id] = inn.inningsNumber;
+        }
+        setInningsNumbers(map);
+        setBalls([...cached.detail.recentBalls].reverse());
+        setError('Showing cached scorecard — live connection unavailable.');
+      } else if (err instanceof ApiError) {
         setError(err.message);
       } else {
         setError('Unable to load match data.');
@@ -180,7 +213,19 @@ export function MatchPage() {
     void loadPredictions();
     void loadLeaderboard();
     void loadChat();
-  }, [loadInitialMatch, loadPredictions, loadLeaderboard, loadChat]);
+    void loadSummaries();
+  }, [loadInitialMatch, loadPredictions, loadLeaderboard, loadChat, loadSummaries]);
+
+  // Automatically refresh fresh data once connectivity returns.
+  useEffect(() => {
+    if (isOnline && usingCachedScorecard) {
+      void loadInitialMatch();
+      void loadPredictions();
+      void loadLeaderboard();
+      void loadChat();
+      void loadSummaries();
+    }
+  }, [isOnline, usingCachedScorecard, loadInitialMatch, loadPredictions, loadLeaderboard, loadChat, loadSummaries]);
 
   // Refresh user-specific predictions when logging in or out.
   useEffect(() => {
@@ -333,6 +378,21 @@ export function MatchPage() {
           void loadLeaderboard();
           break;
         }
+
+        case 'innings_summary': {
+          setInningsSummaries((prev) => {
+            const nextItem: InningsHighlightSummary = {
+              matchId: evt.matchId,
+              inningsNumber: evt.inningsNumber,
+              highlights: evt.highlights,
+              status: evt.status,
+              errorMessage: evt.error ?? null,
+            };
+            const filtered = prev.filter((s) => s.inningsNumber !== evt.inningsNumber);
+            return [nextItem, ...filtered].sort((a, b) => b.inningsNumber - a.inningsNumber);
+          });
+          break;
+        }
       }
     },
     [appendChatMessage, loadPredictions, loadLeaderboard],
@@ -399,9 +459,22 @@ export function MatchPage() {
         : 'border-slate-700 bg-slate-800/60 text-slate-300';
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-8 space-y-6">
-      {error && (
-        <div className="rounded-xl border border-amber-800/70 bg-amber-950/40 px-4 py-2.5 text-sm text-amber-200">
+    <main id="main-content" className="mx-auto max-w-6xl px-4 py-8 space-y-6">
+      {(!isOnline || usingCachedScorecard) && (
+        <div
+          role="alert"
+          className="rounded-xl border border-amber-600/60 bg-amber-950/50 px-4 py-2.5 text-sm text-amber-200"
+        >
+          <strong>Offline mode:</strong> Showing last cached scorecard
+          {usingCachedScorecard
+            ? ` from ${new Date(usingCachedScorecard).toLocaleTimeString()}`
+            : ''}
+          . Data may be outdated. Predictions and chat are disabled until you reconnect.
+        </div>
+      )}
+
+      {error && !usingCachedScorecard && (
+        <div role="alert" className="rounded-xl border border-amber-800/70 bg-amber-950/40 px-4 py-2.5 text-sm text-amber-200">
           Sync warning: {error}
         </div>
       )}
@@ -413,8 +486,16 @@ export function MatchPage() {
             <p className="text-xs font-medium uppercase tracking-wider text-slate-400">
               {match.venue}
             </p>
-            <h1 className="mt-1 text-2xl font-bold text-white sm:text-3xl">
-              {match.teamA} vs {match.teamB}
+            <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold text-white sm:text-3xl">
+              <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-xs font-black text-emerald-300">
+                {getTeamAbbreviation(match.teamA)}
+              </span>
+              <span>
+                {match.teamA} vs {match.teamB}
+              </span>
+              <span className="rounded-md bg-sky-500/20 px-2 py-0.5 text-xs font-black text-sky-300">
+                {getTeamAbbreviation(match.teamB)}
+              </span>
             </h1>
           </div>
           <div className="flex items-center gap-2">
@@ -434,7 +515,7 @@ export function MatchPage() {
               <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
                 Innings {scoreboard.inningsNumber} • {scoreboard.battingTeam} Batting
               </p>
-              <div className="mt-1 flex items-baseline gap-3">
+              <div className="mt-1 flex items-baseline gap-3" aria-live="polite" aria-atomic="true">
                 <span className="text-4xl font-black tracking-tight text-white sm:text-5xl">
                   {scoreboard.runs}/{scoreboard.wickets}
                 </span>
@@ -559,6 +640,7 @@ export function MatchPage() {
             matchId={id}
             context={predictionContext}
             loading={predictionsLoading}
+            isOnline={isOnline && !usingCachedScorecard}
             onSubmitted={handlePredictionSubmitted}
             onRefresh={() => void loadPredictions()}
           />
@@ -570,11 +652,41 @@ export function MatchPage() {
             messages={chatMessages}
             loading={chatLoading}
             loadError={chatError}
+            isOnline={isOnline && !usingCachedScorecard}
             onMessageAccepted={appendChatMessage}
+            onRetry={() => void loadChat()}
           />
           <AskMatchPanel matchId={id} />
         </div>
       </section>
+
+      {/* Bonus B: AI Innings Summaries */}
+      {inningsSummaries.some((s) => s.status === 'GENERATED' && s.highlights.length === 3) && (
+        <section className="rounded-2xl border border-indigo-800/50 bg-indigo-950/20 p-5 space-y-4">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+            AI Innings Highlights
+          </h2>
+          <div className="grid gap-4 md:grid-cols-2">
+            {inningsSummaries
+              .filter((s) => s.status === 'GENERATED' && s.highlights.length === 3)
+              .map((summary) => (
+                <div
+                  key={summary.inningsNumber}
+                  className="rounded-xl border border-indigo-800/40 bg-slate-950/70 p-4"
+                >
+                  <p className="text-xs font-bold text-indigo-300">
+                    Innings {summary.inningsNumber} Summary
+                  </p>
+                  <ul className="mt-2 list-disc space-y-1.5 pl-4 text-xs text-slate-200">
+                    {summary.highlights.map((line, i) => (
+                      <li key={`${summary.inningsNumber}-${i}`}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+          </div>
+        </section>
+      )}
 
       {/* Over-by-over summary */}
       {scoreboard && scoreboard.overByOver.length > 0 && (

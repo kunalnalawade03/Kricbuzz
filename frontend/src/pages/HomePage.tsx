@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { buildWebSocketUrl } from '../hooks/useMatchSocket';
 import { fetchMatches } from '../services/matchApi';
 import type { MatchSummaryItem, WsBallMessage } from '../types/match';
+import { getTeamAbbreviation } from '../utils/offlineCache';
 
 export function HomePage() {
   const [matches, setMatches] = useState<MatchSummaryItem[]>([]);
@@ -118,7 +119,7 @@ export function HomePage() {
   }, [liveMatchIdsKey]);
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-10 space-y-8">
+    <main id="main-content" className="mx-auto max-w-6xl px-4 py-10 space-y-8">
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-800/80 pb-6">
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
@@ -144,8 +145,15 @@ export function HomePage() {
       )}
 
       {matchesError && (
-        <div className="rounded-xl border border-rose-800/70 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
-          Could not load matches: {matchesError}
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-800/70 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+          <span>Could not load matches: {matchesError}</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-lg border border-rose-600/60 bg-rose-500/20 px-3 py-1 text-xs font-semibold text-rose-100 hover:bg-rose-500/30"
+          >
+            Retry
+          </button>
         </div>
       )}
 
@@ -173,9 +181,17 @@ export function HomePage() {
                 <span className="text-xs text-slate-400">{m.venue}</span>
               </div>
 
-              <h2 className="mt-4 text-xl font-bold text-white transition group-hover:text-emerald-300">
-                {m.teamA} vs {m.teamB}
-              </h2>
+              <div className="mt-4 flex items-center gap-3">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-xs font-black text-emerald-300 border border-emerald-500/30">
+                  {getTeamAbbreviation(m.teamA)}
+                </span>
+                <h2 className="min-w-0 truncate text-lg font-bold text-white transition group-hover:text-emerald-300 sm:text-xl">
+                  {m.teamA} vs {m.teamB}
+                </h2>
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-xs font-black text-sky-300 border border-sky-500/30">
+                  {getTeamAbbreviation(m.teamB)}
+                </span>
+              </div>
 
               {m.scoreboard ? (
                 <div className="mt-5 flex items-end justify-between gap-4">

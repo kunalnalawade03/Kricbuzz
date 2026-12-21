@@ -1,0 +1,57 @@
+# Render Blueprint for Krikbuzz Live
+# Docs: https://render.com/docs/blueprint-spec
+# NOTE: Set GEMINI_API_KEY and VITE_API_BASE_URL / VITE_WS_BASE_URL in the Render dashboard.
+databases:
+  - name: krikbuzz-postgres
+    plan: free
+    databaseName: krikbuzz_live
+    user: krikbuzz
+
+services:
+  - type: web
+    name: krikbuzz-api
+    runtime: node
+    rootDir: backend
+    plan: standard # Always-on keeps live match simulator & WebSockets continuously connected
+    buildCommand: npm ci && npx prisma generate && npm run build
+    startCommand: npx prisma migrate deploy && node dist/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: DATABASE_URL
+        fromDatabase:
+          name: krikbuzz-postgres
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: SIMULATOR_INTERVAL_MS
+        value: "2500"
+      - key: DEMO_MATCH_ID
+        value: "demo"
+
+  - type: web
+    name: krikbuzz-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+      - key: VITE_WS_BASE_URL
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

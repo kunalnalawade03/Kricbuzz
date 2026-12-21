@@ -149,3 +149,21 @@ All non-ball events share the existing `/ws?matchId=<id>&since=<seq>` room hub w
 - `leaderboard_update`: `{ type, matchId, leaderboard: [{ rank, userId, name, totalPoints, correctPredictions, totalPredictions, settledPredictions, accuracy }] }`
 - `chat_message`: `{ type, matchId, message: { id, user, userId, text, createdAt } }`
 - `commentary`: `{ type, seq, matchId, text, status: "GENERATED" | "FAILED", error? }`
+- `innings_summary`: `{ type, matchId, inningsNumber, highlights: string[], status: "GENERATED" | "FAILED", error? }`
+
+## 12. Bonus Features & Deployment Architecture (Day 5)
+
+### PWA & Offline Scorecard
+- Service worker (`frontend/public/sw.js`) caches only the static app shell (`index.html`, `offline.html`, manifest, SVG icons, JS/CSS bundles) using network-first navigation and cache-first static assets.
+- Explicitly bypasses `/ws`, `/api/auth/*`, `/api/users/*`, all `/api/*` requests, and non-`GET` methods so sensitive/authenticated data and writes are never cached.
+- `frontend/src/utils/offlineCache.ts` stores only public match scorecard snapshots in `localStorage` for offline fallback display, accompanied by a visible stale-data warning and automatic refresh on `window.online`. Prediction and chat forms are disabled offline.
+
+### AI Innings Summary
+- `innings_summaries` table enforces `UNIQUE (inningsId)` and `UNIQUE (matchId, inningsNumber)`.
+- When `matchSimulator` completes an innings (`completedNow === true`), `inningsSummaryService.generateForInnings` runs asynchronously (non-blocking), builds verified innings stats via `getVerifiedMatchStats`, requests exactly 3 highlights from Gemini (`responseMimeType: 'application/json'`), validates with Zod, persists to PostgreSQL, and broadcasts `innings_summary` over `/ws`.
+
+### Deployment Architecture
+- **Backend:** Always-on Node 22 container (`backend/Dockerfile`) executing `prisma migrate deploy && node dist/server.js`, exposing HTTP `/api/*` and WebSocket `/ws` on the same port with `/api/health` readiness probe.
+- **Database:** Managed PostgreSQL 16 with persistent volume and 4 Prisma migrations.
+- **Frontend:** Static Vite build served behind Nginx (`frontend/nginx.conf`) or Netlify (`frontend/netlify.toml`) / Render (`render.yaml`) with SPA fallback rewrites (`/* -> /index.html`).
+- **Gemini AI:** Strictly backend-only (`GEMINI_API_KEY` absent from frontend bundle, verified via bundle scan).

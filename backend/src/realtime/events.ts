@@ -91,6 +91,14 @@ export type WsMatchEventMessage =
       text: string | null;
       status: 'GENERATED' | 'FAILED';
       error?: string;
+    }
+  | {
+      type: 'innings_summary';
+      matchId: string;
+      inningsNumber: number;
+      highlights: string[];
+      status: 'GENERATED' | 'FAILED';
+      error?: string;
     };
 
 export function formatBallEvent(event: MatchBallEvent, replayed = false): WsBallMessage {

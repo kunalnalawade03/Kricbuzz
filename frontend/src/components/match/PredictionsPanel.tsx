@@ -15,6 +15,7 @@ interface PredictionsPanelProps {
   matchId: string;
   context: PredictionContextResponse | null;
   loading: boolean;
+  isOnline?: boolean;
   onSubmitted: (prediction: PredictionRecord) => void;
   onRefresh: () => void;
 }
@@ -23,6 +24,7 @@ export function PredictionsPanel({
   matchId,
   context,
   loading,
+  isOnline = true,
   onSubmitted,
   onRefresh,
 }: PredictionsPanelProps) {
@@ -41,8 +43,8 @@ export function PredictionsPanel({
         ) ?? null
       : null;
 
-  const isLocked = !context?.isOpen || eligibleOver === null;
-  const canSubmit = Boolean(user) && !isLocked && !existingForEligible && !submitting;
+  const isLocked = !isOnline || !context?.isOpen || eligibleOver === null;
+  const canSubmit = Boolean(user) && isOnline && !isLocked && !existingForEligible && !submitting;
 
   async function handleSubmit() {
     if (!canSubmit || !selectedBucket || eligibleOver === null) return;

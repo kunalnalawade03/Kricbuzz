@@ -13,6 +13,7 @@ import type { DeliveryOutcome, MatchBallEvent } from '../../cricket/types';
 import { matchEventPublisher } from '../../realtime/matchEventPublisher';
 import { AppError } from '../../utils/errors';
 import { commentaryQueue } from '../ai/commentaryQueue';
+import { inningsSummaryService } from '../ai/inningsSummaryService';
 import { createBallRecord, getBallsForInnings, getLastSequenceNumber } from './ballService';
 import { createInnings, getActiveInnings, updateInningsTotals } from './inningsService';
 import { ensureDemoMatch } from './matchService';
@@ -371,6 +372,15 @@ class MatchSimulator extends EventEmitter {
             err,
           );
         }
+      }
+
+      // Bonus B: generate 3-highlight AI innings summary asynchronously on innings completion.
+      if (inningsCompletedNow) {
+        void inningsSummaryService.generateForInnings(
+          event.matchId,
+          event.inningsId,
+          event.inningsNumber,
+        );
       }
 
       return event;

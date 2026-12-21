@@ -7,6 +7,7 @@ import {
 import { CommentaryService, sanitizeCommentaryLine } from '../modules/ai/commentaryService';
 import { GeminiServiceError, type GeminiClient } from '../modules/ai/geminiClient';
 import type { VerifiedMatchStats } from '../modules/ai/matchStatsService';
+import { parseInningsSummaryResponse } from '../modules/ai/inningsSummaryService';
 import { ModerationService, parseModerationResponse } from '../modules/ai/moderationService';
 
 const SAMPLE_STATS: VerifiedMatchStats = {
@@ -187,6 +188,22 @@ describe('AI services (unit, mocked Gemini client)', () => {
       supported: true,
     });
     expect(() => parseAskResponse('plain unformatted text')).toThrow(GeminiServiceError);
+  });
+
+  it('validates 3-highlight AI innings summary JSON strictly', () => {
+    const valid = parseInningsSummaryResponse(
+      JSON.stringify({
+        highlights: [
+          'Virat Kohli scored 42 off 24 balls.',
+          'Pat Cummins took 2 wickets for 18 runs in 2.0 overs.',
+          'India finished at 88/3 in 8.0 overs (CRR 11.00).',
+        ],
+      }),
+    );
+    expect(valid).toHaveLength(3);
+    expect(() =>
+      parseInningsSummaryResponse(JSON.stringify({ highlights: ['Only one line'] })),
+    ).toThrow(GeminiServiceError);
   });
 
   // Optional live Gemini integration test — runs ONLY when GEMINI_API_KEY is actually set.

@@ -79,6 +79,7 @@ model Match {
   predictions    Prediction[]
   chatMessages   ChatMessage[]
   commentaries   Commentary[]
+  inningsSummaries InningsSummary[]
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
@@ -97,9 +98,10 @@ model Innings {
   totalRuns     Int      @default(0)
   wickets       Int      @default(0)
   legalBalls    Int      @default(0)
-  isCompleted   Boolean  @default(false)
+  isCompleted   Boolean         @default(false)
   balls         Ball[]
-  createdAt     DateTime @default(now())
+  summary       InningsSummary?
+  createdAt     DateTime        @default(now())
   updatedAt     DateTime @updatedAt
 
   @@unique([matchId, inningsNumber])
@@ -199,4 +201,22 @@ model Commentary {
   @@index([matchId, seq])
   @@index([status])
   @@map("commentaries")
+}
+
+model InningsSummary {
+  id            String           @id @default(uuid())
+  matchId       String
+  match         Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  inningsId     String           @unique
+  innings       Innings          @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+  inningsNumber Int
+  highlights    String[]
+  status        CommentaryStatus @default(PENDING)
+  errorMessage  String?
+  createdAt     DateTime         @default(now())
+  generatedAt   DateTime?
+
+  @@unique([matchId, inningsNumber])
+  @@index([matchId])
+  @@map("innings_summaries")
 }

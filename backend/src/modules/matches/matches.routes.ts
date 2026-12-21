@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticateJWT, authorizeRoles } from '../../middleware/auth';
 import { askMatchController } from '../ai/ai.controller';
+import { inningsSummaryService } from '../ai/inningsSummaryService';
 import { getChatMessagesController, postChatMessageController } from '../chat/chat.controller';
 import {
   getLeaderboardController,
@@ -57,6 +58,22 @@ matchesRouter.get('/:id/commentary', async (req, res, next) => {
       take: 100,
     });
     res.status(200).json({ matchId, commentaries });
+  } catch (err) {
+    next(err);
+  }
+});
+matchesRouter.get('/:id/summary', async (req, res, next) => {
+  try {
+    const matchId = req.params.id;
+    const match = await prisma.match.findUnique({
+      where: { id: matchId },
+      select: { id: true },
+    });
+    if (!match) {
+      throw new AppError(404, `Match not found: ${matchId}`, { code: 'MATCH_NOT_FOUND' });
+    }
+    const summaries = await inningsSummaryService.getSummariesForMatch(matchId);
+    res.status(200).json({ matchId, summaries });
   } catch (err) {
     next(err);
   }

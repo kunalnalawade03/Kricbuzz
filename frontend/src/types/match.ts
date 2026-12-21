@@ -203,6 +203,16 @@ export interface WsBallMessage {
   scoreboard?: ScoreboardSummary;
 }
 
+export interface InningsHighlightSummary {
+  id?: string;
+  matchId: string;
+  inningsNumber: number;
+  highlights: string[];
+  status: CommentaryStatus;
+  errorMessage?: string | null;
+  generatedAt?: string | null;
+}
+
 export type WsMatchEventMessage =
   | {
       type: 'prediction_submitted';
@@ -248,6 +258,14 @@ export type WsMatchEventMessage =
       seq: number;
       matchId: string;
       text: string | null;
+      status: 'GENERATED' | 'FAILED';
+      error?: string;
+    }
+  | {
+      type: 'innings_summary';
+      matchId: string;
+      inningsNumber: number;
+      highlights: string[];
       status: 'GENERATED' | 'FAILED';
       error?: string;
     };

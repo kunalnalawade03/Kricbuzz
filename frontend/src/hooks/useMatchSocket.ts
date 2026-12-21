@@ -122,7 +122,8 @@ export function useMatchSocket({
             parsed.type === 'prediction_settled' ||
             parsed.type === 'leaderboard_update' ||
             parsed.type === 'chat_message' ||
-            parsed.type === 'commentary'
+            parsed.type === 'commentary' ||
+            parsed.type === 'innings_summary'
           ) {
             onEventRef.current?.(parsed as WsMatchEventMessage);
           }

@@ -10,7 +10,9 @@ interface FanChatPanelProps {
   messages: ChatMessageItem[];
   loading: boolean;
   loadError: string | null;
+  isOnline?: boolean;
   onMessageAccepted: (message: ChatMessageItem) => void;
+  onRetry?: () => void;
 }
 
 export function FanChatPanel({
@@ -18,7 +20,9 @@ export function FanChatPanel({
   messages,
   loading,
   loadError,
+  isOnline = true,
   onMessageAccepted,
+  onRetry,
 }: FanChatPanelProps) {
   const { user } = useAuth();
   const [text, setText] = useState('');
@@ -33,7 +37,7 @@ export function FanChatPanel({
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || sending || !user) return;
+    if (!trimmed || sending || !user || !isOnline) return;
 
     setSending(true);
     setFeedback(null);
@@ -85,7 +89,18 @@ export function FanChatPanel({
         {loading ? (
           <p className="text-center text-xs text-slate-400 py-8">Loading chat history...</p>
         ) : loadError ? (
-          <p className="text-center text-xs text-rose-300 py-8">{loadError}</p>
+          <div className="py-8 text-center space-y-2">
+            <p className="text-xs text-rose-300">{loadError}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="rounded-lg border border-rose-700/60 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/50"
+              >
+                Retry
+              </button>
+            )}
+          </div>
         ) : messages.length === 0 ? (
           <p className="text-center text-xs text-slate-500 py-8">
             No messages yet. Start the match conversation!
@@ -140,16 +155,17 @@ export function FanChatPanel({
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-3 flex gap-2">
           <input
             type="text"
+            aria-label="Chat message"
             value={text}
             onChange={(e) => setText(e.target.value)}
             maxLength={500}
-            placeholder="Say something about the match..."
-            disabled={sending}
+            placeholder={isOnline ? 'Say something about the match...' : 'Offline — chat disabled'}
+            disabled={sending || !isOnline}
             className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none disabled:opacity-50"
           />
           <button
             type="submit"
-            disabled={sending || !text.trim()}
+            disabled={sending || !isOnline || !text.trim()}
             className="shrink-0 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {sending ? '...' : 'Send'}

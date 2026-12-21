@@ -56,6 +56,7 @@ class CommentaryQueue {
   private idleResolvers: Array<() => void> = [];
   private enabledOverride: boolean | null = null;
   private retryBaseDelayMs = 250;
+  private rateLimitCooldownUntil = 0;
 
   public setEnabledOverride(value: boolean | null): void {
     this.enabledOverride = value;
@@ -173,6 +174,30 @@ class CommentaryQueue {
         bowlingTeam: job.bowlingTeam,
       };
 
+      // Honor global rate-limit cooldown so background commentary never starves interactive
+      // Gemini requests (chat moderation & Ask the Match) during 429 quota windows.
+      if (Date.now() < this.rateLimitCooldownUntil) {
+        const msg = 'Gemini API rate limit cooldown active';
+        await prisma.commentary.update({
+          where: { ballId: job.ballId },
+          data: {
+            text: null,
+            status: 'FAILED',
+            attempts: record.attempts,
+            errorMessage: msg,
+          },
+        });
+        matchEventPublisher.publish({
+          type: 'commentary',
+          seq: job.seq,
+          matchId: job.matchId,
+          text: null,
+          status: 'FAILED',
+          error: msg,
+        });
+        return;
+      }
+
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         attemptsUsed += 1;
         try {
@@ -181,6 +206,11 @@ class CommentaryQueue {
           break;
         } catch (err) {
           lastError = err;
+          if (err instanceof GeminiServiceError && err.code === 'AI_RATE_LIMITED') {
+            // Back off background commentary for 30s so user chat/ask calls can recover quota.
+            this.rateLimitCooldownUntil = Date.now() + 30_000;
+            break;
+          }
           const retryable = err instanceof GeminiServiceError ? err.retryable : false;
           if (!retryable || attempt >= maxRetries) {
             break;

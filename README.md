@@ -2,7 +2,7 @@
 
 Production-quality real-time cricket application.
 
-**Current status:** Day 4 — Predictions & live leaderboard (`0-5`, `6-10`, `11+`, server-side locking, idempotent scoring), Fan Chat (PostgreSQL-backed sliding-window 5/10s rate limit across matches + Gemini AI moderation failing closed), AI Commentary async background worker (non-blocking, bounded concurrency, retries), grounded Ask the Match AI assistant, plus complete Day 1 auth, Day 2 cricket engine, and Day 3 WebSockets.
+**Current status:** Day 5 — Complete Krikbuzz Live platform: Day 1 auth & RBAC, Day 2 cricket engine & PostgreSQL persistence, Day 3 native WebSocket broadcasting & race-condition-free replay, Day 4 predictions/leaderboard/chat/moderation/Gemini AI, Day 5 Profile & Admin simulator UI, PWA offline scorecard fallback, AI Innings Summary (3 verified highlights), accessibility polish, Docker/Render/Netlify production configs, and verified 55/55 automated tests + 50-client WS load test.
 
 > **AI Setup:** Set `GEMINI_API_KEY` in `backend/.env` (optional: `GEMINI_MODEL`, `GEMINI_TIMEOUT_MS`, `AI_COMMENTARY_ENABLED`, `AI_COMMENTARY_CONCURRENCY`, `AI_COMMENTARY_MAX_RETRIES`) to enable live Gemini moderation, AI commentary, and Ask the Match. Never put `GEMINI_API_KEY` in `frontend/.env`. Without a key, moderation fails closed (`HTTP 503`), commentary records honestly mark `FAILED`, and Ask the Match returns `503` for supported stats questions — no fake AI text is ever fabricated.
 
@@ -143,12 +143,47 @@ npm run build
 | `GET` | `/api/matches/:id/chat` | Public | Recent persisted fan chat messages |
 | `POST` | `/api/matches/:id/chat` | JWT | `{ text }` — 5 msgs/10s DB rate limit (`429`), Gemini moderation (`422` abusive, `503` unavailable), persists & broadcasts |
 | `GET` | `/api/matches/:id/commentary` | Public | Persisted AI commentary statuses (`PENDING`, `GENERATED`, `FAILED`) |
+| `GET` | `/api/matches/:id/summary` | Public | Bonus B: persisted 3-highlight AI innings summaries |
 | `POST` | `/api/matches/:id/ask` | Public | `{ question }` → `{ answer }` grounded strictly in PostgreSQL match stats |
 
 ## Prediction & Chat Rules
 
 - **Predictions:** Buckets are exactly `0-5`, `6-10`, `11+`. One prediction per `(userId, matchId, inningsNumber, overNumber)`. Exact bucket = `10 pts`, adjacent = `3 pts`, opposite = `0 pts`. Includes bat runs + all extras. Locks automatically once the first delivery of the target over commits; settles idempotently on over or innings completion.
 - **Fan Chat:** Max **5 attempts per user per 10 seconds** across all matches (PostgreSQL `pg_advisory_xact_lock` + `chat_attempts`). Abusive messages return `HTTP 422 { "error": "Message rejected by content moderation" }` and are never stored or broadcast.
+
+## Bonus Features Implemented
+
+- **PWA & Offline Scorecard:** Installable web app (`manifest.webmanifest`, SVG icons, `sw.js`, `offline.html`). Static app shell is cached; auth/API/WS requests are **never** cached by the service worker. The latest public match scorecard is cached in `localStorage` and shown only when offline with a prominent stale-data banner, disabling predictions/chat until reconnected and auto-refreshing on `online`.
+- **AI Innings Summary:** When an innings completes, `inningsSummaryService` asynchronously generates and persists **exactly 3 highlights** (batting, bowling, turning point) from verified PostgreSQL stats via Gemini, exposed at `GET /api/matches/:id/summary` and broadcast as `{ type: "innings_summary" }`.
+
+## Production Deployment
+
+Production configs are included (no real secrets committed):
+- [render.yaml](./render.yaml) — Render Blueprint (`krikbuzz-postgres`, always-on `krikbuzz-api`, static `krikbuzz-web` with SPA rewrites).
+- [backend/Dockerfile](./backend/Dockerfile) — Multi-stage Node 22 Alpine image with `/api/health` healthcheck and `prisma migrate deploy` startup.
+- [frontend/Dockerfile](./frontend/Dockerfile) + [frontend/nginx.conf](./frontend/nginx.conf) — Multi-stage Nginx SPA build.
+- [frontend/netlify.toml](./frontend/netlify.toml) — Netlify SPA fallback rewrite.
+
+## Verified Test Results
+
+- **Automated tests (`npm run test`):** `8/8` test files, **`55/55` tests passed** (live PostgreSQL + live `gemini-3.5-flash-lite`).
+- **50-client WebSocket load test (`npm --prefix backend run loadtest:ws`):**
+  - Connected: `50/50` | Deliveries: `100/100` | Missing: `0` | Duplicates: `0`
+  - Avg latency: **`15.63 ms`** | Max latency: **`26.00 ms`** | Max fan-out spread: **`4 ms`** (`PASS`)
+
+## AI Usage Log
+
+- **Moderation (`gemini-3.5-flash-lite`):** Server-side strict JSON classification (`allowed`, `reason`); fails closed (`503`) on errors/missing key; abusive content returns `422`.
+- **Commentary (`gemini-3.5-flash-lite`):** Non-blocking background queue (`queueMicrotask`, bounded concurrency, retries) using single-delivery facts only.
+- **Ask the Match (`gemini-3.5-flash-lite`):** Intent classification + PostgreSQL aggregation + strict JSON response grounded solely in verified facts; out-of-scope questions refused.
+- **Innings Summary (`gemini-3.5-flash-lite`):** Async 3-highlight summary strictly from verified completed innings stats.
+
+## Known Limitations
+
+- Single-instance WebSocket rooms and commentary queue (Redis Pub/Sub drop-in interface ready at `backend/src/realtime/eventBus.ts`).
+- Wicket Web Push notifications (VAPID) are not configured (placeholders in `.env.example`).
+- Standalone `/api/teams` and `/api/matches` CRUD endpoints remain reserved (`501`).
+- Public cloud deployment requires user-provided hosting credentials & GitHub remote.
 
 ## Reserved Route Modules (Return `501 Not Implemented`)
 

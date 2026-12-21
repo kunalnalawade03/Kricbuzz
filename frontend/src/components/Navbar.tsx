@@ -12,35 +12,48 @@ export function Navbar() {
 
   return (
     <header className="border-b border-emerald-900/60 bg-slate-950/90 backdrop-blur">
-      <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
-        <Link to="/" className="flex items-center gap-2.5 text-lg font-bold tracking-tight">
-          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500 text-sm font-black text-slate-950">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-emerald-500 focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-slate-950"
+      >
+        Skip to main content
+      </a>
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3.5">
+        <Link
+          to="/"
+          className="flex items-center gap-2.5 text-base font-bold tracking-tight sm:text-lg"
+          aria-label="Krikbuzz Live home"
+        >
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500 text-sm font-black text-slate-950">
             KL
           </span>
-          <span>
+          <span className="whitespace-nowrap">
             Krikbuzz <span className="text-emerald-400">Live</span>
           </span>
         </Link>
 
-        <nav className="flex items-center gap-3 text-sm">
+        <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-1.5 text-xs sm:gap-2.5 sm:text-sm">
           <Link
             to="/matches/demo"
-            className="rounded-lg px-3 py-1.5 font-medium text-emerald-300 transition hover:bg-emerald-900/40"
+            className="rounded-lg px-2.5 py-1.5 font-medium text-emerald-300 transition hover:bg-emerald-900/40"
           >
             Live Match
           </Link>
           {user ? (
             <>
-              <span className="hidden text-slate-300 sm:inline">
-                {user.name}
-                <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-300">
+              <Link
+                to="/profile"
+                className="rounded-lg px-2.5 py-1.5 font-medium text-slate-200 transition hover:bg-slate-800"
+              >
+                <span className="max-w-[110px] truncate inline-block align-bottom">{user.name}</span>
+                <span className="ml-1.5 hidden rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 sm:inline">
                   {user.role}
                 </span>
-              </span>
+              </Link>
               {user.role === 'ADMIN' && (
                 <Link
                   to="/admin"
-                  className="rounded-lg border border-emerald-700/60 px-3 py-1.5 font-medium text-emerald-300 transition hover:bg-emerald-900/40"
+                  className="rounded-lg border border-emerald-700/60 px-2.5 py-1.5 font-medium text-emerald-300 transition hover:bg-emerald-900/40"
                 >
                   Admin
                 </Link>
@@ -48,7 +61,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 font-medium text-slate-200 transition hover:bg-slate-700"
+                className="rounded-lg bg-slate-800 px-2.5 py-1.5 font-medium text-slate-200 transition hover:bg-slate-700"
               >
                 Logout
               </button>
@@ -57,13 +70,13 @@ export function Navbar() {
             <>
               <Link
                 to="/login"
-                className="rounded-lg px-3 py-1.5 font-medium text-slate-300 transition hover:text-white"
+                className="rounded-lg px-2.5 py-1.5 font-medium text-slate-300 transition hover:text-white"
               >
                 Log in
               </Link>
               <Link
                 to="/signup"
-                className="rounded-lg bg-emerald-500 px-3.5 py-1.5 font-semibold text-slate-950 transition hover:bg-emerald-400"
+                className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 transition hover:bg-emerald-400"
               >
                 Sign up
               </Link>

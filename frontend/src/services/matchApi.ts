@@ -2,6 +2,7 @@ import { apiRequest } from './api';
 import type {
   BallRecord,
   ChatMessageItem,
+  InningsHighlightSummary,
   LeaderboardEntry,
   MatchDetailResponse,
   MatchSummaryItem,
@@ -84,5 +85,23 @@ export function askMatchQuestionApi(
   return apiRequest<{ answer: string }>(`/matches/${encodeURIComponent(matchId)}/ask`, {
     method: 'POST',
     body: JSON.stringify({ question }),
+  });
+}
+
+export function fetchInningsSummaries(
+  matchId: string,
+): Promise<{ matchId: string; summaries: InningsHighlightSummary[] }> {
+  return apiRequest<{ matchId: string; summaries: InningsHighlightSummary[] }>(
+    `/matches/${encodeURIComponent(matchId)}/summary`,
+  );
+}
+
+export function simulateMatchAction(
+  matchId: string,
+  action: 'step' | 'start' | 'stop',
+): Promise<{ action: string; simulator: { matchId: string; running: boolean; intervalMs: number | null } }> {
+  return apiRequest(`/matches/${encodeURIComponent(matchId)}/simulate`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
   });
 }
