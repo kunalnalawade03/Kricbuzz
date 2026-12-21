@@ -117,3 +117,25 @@ export interface MatchDetailResponse {
     intervalMs: number | null;
   };
 }
+
+export interface WsBallMessage {
+  type: 'ball';
+  seq: number;
+  matchId: string;
+  inningsId: string;
+  overNumber: number;
+  ballNumber: number;
+  runs: number;
+  inningsNumber?: number;
+  isLegal: boolean;
+  extras: number;
+  extraType: ExtraType | null;
+  wicket: boolean;
+  dismissalType: DismissalType | null;
+  batsman: string;
+  bowler: string;
+  commentary: string;
+  createdAt: string;
+  replayed?: boolean;
+  scoreboard?: ScoreboardSummary;
+}

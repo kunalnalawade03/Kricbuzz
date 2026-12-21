@@ -2,9 +2,9 @@
 
 Production-quality real-time cricket application.
 
-**Current status:** Day 2 — Cricket match engine, automatic live match simulator (`demo`), PostgreSQL ball-by-ball persistence (`Innings` & `Ball` models), accurate scoreboard & replay APIs, frontend live scoreboard (3s polling placeholder for Day 3 WebSockets), unit + real PostgreSQL integration tests, plus full Day 1 foundation & auth.
+**Current status:** Day 3 — Native WebSocket broadcasting (`/ws?matchId=<id>&since=<seq>`), race-condition-free missed-ball replay from PostgreSQL, heartbeat ping/pong, slow-consumer protection, frontend live WebSocket integration with exponential-backoff reconnect (zero polling), 50-client load test script, plus complete Day 1 auth & Day 2 cricket engine.
 
-> No WebSocket gateway or fake API responses are implemented yet. Day 3 will replace frontend polling with real-time WebSocket delivery broadcasting by subscribing to `matchSimulator.on('ball', ...)`.
+> See [ARCHITECTURE.md](./ARCHITECTURE.md) for sequence diagrams, replay algorithm, race-condition handling, and Redis Pub/Sub scaling design.
 
 ## Tech Stack
 
@@ -108,12 +108,19 @@ npm run dev:frontend
 
 The Vite dev server proxies `/api/*` requests to `http://localhost:4000`.
 
-### 5. Run Tests & Builds
+### 5. Run Tests, Load Test & Builds
 
 ```bash
 npm run test
+npm --prefix backend run loadtest:ws   # 50-client live WebSocket load test (backend running)
 npm run build
 ```
+
+## Real-Time WebSocket Endpoint (Day 3)
+
+- **`ws://localhost:4000/ws?matchId=<id>&since=<seq>`** (proxied at `ws://localhost:5173/ws` in local dev)
+- Replays every committed delivery with `seq > since` in ascending order before delivering live events (race-condition-safe queue + gap catch-up).
+- Emits `{ type: "ball", seq, matchId, inningsId, overNumber, ballNumber, runs, ... }` including `scoreboard` on live events.
 
 ## Implemented Endpoints (Days 1–2)
 

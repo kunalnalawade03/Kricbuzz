@@ -1,40 +1,121 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { buildWebSocketUrl } from '../hooks/useMatchSocket';
 import { fetchMatches } from '../services/matchApi';
-import type { MatchSummaryItem } from '../types/match';
+import type { MatchSummaryItem, WsBallMessage } from '../types/match';
 
 export function HomePage() {
   const [matches, setMatches] = useState<MatchSummaryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [matchesError, setMatchesError] = useState<string | null>(null);
+  const lastSeqByMatchRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     let active = true;
 
-    const loadMatches = () => {
-      fetchMatches()
-        .then((res) => {
-          if (active) {
-            setMatches(res.matches);
-            setMatchesError(null);
-          }
-        })
-        .catch((err: Error) => {
-          if (active) setMatchesError(err.message);
-        })
-        .finally(() => {
-          if (active) setLoading(false);
-        });
-    };
-
-    loadMatches();
-    const interval = window.setInterval(loadMatches, 3000);
+    fetchMatches()
+      .then((res) => {
+        if (!active) return;
+        setMatches(res.matches);
+        for (const m of res.matches) {
+          lastSeqByMatchRef.current.set(m.id, m.totalDeliveries);
+        }
+        setMatchesError(null);
+      })
+      .catch((err: Error) => {
+        if (active) setMatchesError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
     return () => {
       active = false;
-      window.clearInterval(interval);
     };
   }, []);
+
+  // Subscribe each LIVE match card to native WebSocket updates (no polling).
+  const liveMatchIdsKey = matches
+    .filter((m) => m.status === 'LIVE')
+    .map((m) => m.id)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!liveMatchIdsKey) return;
+
+    const liveIds = liveMatchIdsKey.split(',');
+    let active = true;
+    const sockets = new Map<string, WebSocket>();
+    const retryTimers = new Map<string, number>();
+    const attempts = new Map<string, number>();
+
+    const connectMatch = (matchId: string) => {
+      if (!active) return;
+      const since = lastSeqByMatchRef.current.get(matchId) ?? 0;
+      const ws = new WebSocket(buildWebSocketUrl(matchId, since));
+      sockets.set(matchId, ws);
+
+      ws.onopen = () => {
+        attempts.set(matchId, 0);
+      };
+
+      ws.onmessage = (event) => {
+        if (!active) return;
+        try {
+          const msg = JSON.parse(String(event.data)) as Partial<WsBallMessage>;
+          if (msg.type !== 'ball' || msg.matchId !== matchId || typeof msg.seq !== 'number') {
+            return;
+          }
+          const prevSeq = lastSeqByMatchRef.current.get(matchId) ?? 0;
+          if (msg.seq <= prevSeq) return;
+          lastSeqByMatchRef.current.set(matchId, msg.seq);
+
+          if (!msg.scoreboard) return;
+          setMatches((prev) =>
+            prev.map((m) =>
+              m.id === matchId
+                ? {
+                    ...m,
+                    totalDeliveries: Math.max(m.totalDeliveries, msg.seq as number),
+                    currentInnings: msg.inningsNumber ?? m.currentInnings,
+                    scoreboard: msg.scoreboard ?? m.scoreboard,
+                  }
+                : m,
+            ),
+          );
+        } catch {
+          // Ignore malformed message safely.
+        }
+      };
+
+      ws.onclose = () => {
+        if (!active) return;
+        const nextAttempt = (attempts.get(matchId) ?? 0) + 1;
+        attempts.set(matchId, nextAttempt);
+        const delay = Math.min(15_000, 500 * 2 ** (nextAttempt - 1));
+        const timer = window.setTimeout(() => connectMatch(matchId), delay);
+        retryTimers.set(matchId, timer);
+      };
+    };
+
+    for (const id of liveIds) {
+      connectMatch(id);
+    }
+
+    return () => {
+      active = false;
+      for (const timer of retryTimers.values()) {
+        window.clearTimeout(timer);
+      }
+      for (const ws of sockets.values()) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.close();
+      }
+    };
+  }, [liveMatchIdsKey]);
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-10 space-y-8">
@@ -44,7 +125,7 @@ export function HomePage() {
             Live Matches
           </h1>
           <p className="mt-1.5 text-sm text-slate-400">
-            Real-time scores and ball-by-ball updates.
+            Real-time scores and ball-by-ball updates over WebSockets.
           </p>
         </div>
         <Link

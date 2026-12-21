@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useMatchSocket } from '../hooks/useMatchSocket';
 import { ApiError } from '../services/api';
-import { fetchMatchBallsSince, fetchMatchDetail } from '../services/matchApi';
-import type { BallRecord, MatchDetailResponse } from '../types/match';
-
-const POLL_INTERVAL_MS = 3000;
+import { fetchMatchDetail } from '../services/matchApi';
+import type { BallRecord, MatchDetailResponse, WsBallMessage } from '../types/match';
 
 function formatBallBadge(ball: BallRecord): { label: string; className: string } {
   if (ball.wicket) {
@@ -38,32 +37,66 @@ function formatBallBadge(ball: BallRecord): { label: string; className: string }
     return { label: '6', className: 'bg-emerald-500 text-slate-950' };
   }
   if (ball.runs === 4) {
-    return { label: '4', className: 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40' };
+    return {
+      label: '4',
+      className: 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40',
+    };
   }
   return { label: String(ball.runs), className: 'bg-slate-800 text-slate-200' };
+}
+
+function toBallRecord(msg: WsBallMessage): BallRecord {
+  return {
+    id: `${msg.matchId}-${msg.seq}`,
+    matchId: msg.matchId,
+    inningsId: msg.inningsId,
+    seq: msg.seq,
+    overNumber: msg.overNumber,
+    ballNumber: msg.ballNumber,
+    isLegal: msg.isLegal,
+    runs: msg.runs,
+    extras: msg.extras,
+    extraType: msg.extraType,
+    wicket: msg.wicket,
+    dismissalType: msg.dismissalType,
+    batsman: msg.batsman,
+    bowler: msg.bowler,
+    commentary: msg.commentary,
+    createdAt: msg.createdAt,
+  };
 }
 
 export function MatchPage() {
   const { id = 'demo' } = useParams<{ id: string }>();
   const [detail, setDetail] = useState<MatchDetailResponse | null>(null);
   const [balls, setBalls] = useState<BallRecord[]>([]);
+  const [initialSeq, setInitialSeq] = useState<number>(0);
+  const [readyForSocket, setReadyForSocket] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const lastSeqRef = useRef(0);
+  const [inningsNumbers, setInningsNumbers] = useState<Record<string, number>>({});
 
-  const loadFullMatch = useCallback(async () => {
+  const loadInitialMatch = useCallback(async () => {
+    setLoading(true);
+    setReadyForSocket(false);
+    setError(null);
+
     try {
       const data = await fetchMatchDetail(id);
       setDetail(data);
-      setError(null);
+      const map: Record<string, number> = {};
+      for (const inn of data.innings) {
+        map[inn.id] = inn.inningsNumber;
+      }
+      setInningsNumbers(map);
+
       if (data.recentBalls.length > 0) {
-        const newestSeq = data.recentBalls[data.recentBalls.length - 1].seq;
-        lastSeqRef.current = Math.max(lastSeqRef.current, newestSeq);
         setBalls([...data.recentBalls].reverse());
       } else {
         setBalls([]);
-        lastSeqRef.current = 0;
       }
+      setInitialSeq(data.match.lastSeq);
+      setReadyForSocket(true);
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -75,45 +108,65 @@ export function MatchPage() {
     }
   }, [id]);
 
-  // Initial load + temporary polling (Day 3 replaces polling with WebSockets).
   useEffect(() => {
-    lastSeqRef.current = 0;
-    setLoading(true);
-    setError(null);
-    void loadFullMatch();
+    void loadInitialMatch();
+  }, [loadInitialMatch]);
 
-    const interval = window.setInterval(async () => {
-      try {
-        const [{ balls: newerBalls }, freshDetail] = await Promise.all([
-          fetchMatchBallsSince(id, lastSeqRef.current),
-          fetchMatchDetail(id),
-        ]);
+  const handleBall = useCallback((msg: WsBallMessage) => {
+    const incoming = toBallRecord(msg);
 
-        setDetail(freshDetail);
-        setError(null);
+    if (msg.inningsNumber !== undefined) {
+      setInningsNumbers((prev) =>
+        prev[msg.inningsId] === msg.inningsNumber
+          ? prev
+          : { ...prev, [msg.inningsId]: msg.inningsNumber as number },
+      );
+    }
 
-        if (newerBalls.length > 0) {
-          lastSeqRef.current = newerBalls[newerBalls.length - 1].seq;
-          setBalls((prev) => {
-            const seen = new Set(prev.map((b) => b.seq));
-            const merged = [...prev];
-            for (const b of newerBalls) {
-              if (!seen.has(b.seq)) merged.push(b);
-            }
-            return merged.sort((a, b) => b.seq - a.seq).slice(0, 60);
-          });
-        }
-      } catch (err) {
-        if (err instanceof ApiError) {
-          setError(err.message);
-        }
+    setBalls((prev) => {
+      if (prev.some((b) => b.seq === incoming.seq)) return prev;
+      return [incoming, ...prev].sort((a, b) => b.seq - a.seq).slice(0, 60);
+    });
+
+    setDetail((prev) => {
+      if (!prev) return prev;
+
+      let nextScoreboard = msg.scoreboard ?? prev.scoreboard;
+      // Fallback update for replayed historical balls that do not include a full scoreboard snapshot.
+      if (!msg.scoreboard && prev.scoreboard && msg.inningsNumber === prev.scoreboard.inningsNumber) {
+        const nextRuns = prev.scoreboard.runs + msg.runs + msg.extras;
+        const nextWickets = msg.wicket ? Math.min(10, prev.scoreboard.wickets + 1) : prev.scoreboard.wickets;
+        const nextLegalBalls = prev.scoreboard.legalBalls + (msg.isLegal ? 1 : 0);
+        const overs = `${Math.floor(nextLegalBalls / 6)}.${nextLegalBalls % 6}`;
+        const runRate = nextLegalBalls > 0 ? Math.round(((nextRuns * 6) / nextLegalBalls) * 100) / 100 : 0;
+        nextScoreboard = {
+          ...prev.scoreboard,
+          runs: nextRuns,
+          wickets: nextWickets,
+          legalBalls: nextLegalBalls,
+          overs,
+          runRate,
+        };
       }
-    }, POLL_INTERVAL_MS);
 
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [id, loadFullMatch]);
+      return {
+        ...prev,
+        match: {
+          ...prev.match,
+          lastSeq: Math.max(prev.match.lastSeq, msg.seq),
+          currentInnings: msg.inningsNumber ?? prev.match.currentInnings,
+        },
+        scoreboard: nextScoreboard,
+      };
+    });
+  }, []);
+
+  const { status: wsStatus } = useMatchSocket({
+    matchId: id,
+    enabled: readyForSocket,
+    initialSince: initialSeq,
+    onBall: handleBall,
+  });
 
   if (loading) {
     return (
@@ -132,10 +185,7 @@ export function MatchPage() {
           <div className="mt-5 flex justify-center gap-3">
             <button
               type="button"
-              onClick={() => {
-                setLoading(true);
-                void loadFullMatch();
-              }}
+              onClick={() => void loadInitialMatch()}
               className="rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950"
             >
               Retry
@@ -154,8 +204,21 @@ export function MatchPage() {
 
   if (!detail) return null;
 
-  const inningsNumberById = new Map(detail.innings.map((i) => [i.id, i.inningsNumber]));
-  const { match, scoreboard, simulator } = detail;
+  const { match, scoreboard } = detail;
+  const statusLabel =
+    wsStatus === 'live'
+      ? 'Live WS'
+      : wsStatus === 'reconnecting'
+        ? 'Reconnecting...'
+        : wsStatus === 'connecting'
+          ? 'Connecting...'
+          : 'Disconnected';
+  const statusClass =
+    wsStatus === 'live'
+      ? 'border-emerald-600/60 bg-emerald-500/15 text-emerald-300'
+      : wsStatus === 'reconnecting'
+        ? 'border-amber-600/60 bg-amber-500/15 text-amber-300'
+        : 'border-slate-700 bg-slate-800/60 text-slate-300';
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 space-y-6">
@@ -181,8 +244,8 @@ export function MatchPage() {
               <span className="h-2 w-2 rounded-full bg-emerald-400" />
               {match.status}
             </span>
-            <span className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-300">
-              {simulator.running ? 'Polling 3s' : 'Paused'}
+            <span className={`rounded-full border px-3 py-1 text-xs font-medium ${statusClass}`}>
+              {statusLabel}
             </span>
           </div>
         </div>
@@ -202,9 +265,7 @@ export function MatchPage() {
                 </span>
               </div>
               {scoreboard.target !== null && (
-                <p className="mt-1 text-sm text-amber-300">
-                  Target: {scoreboard.target}
-                </p>
+                <p className="mt-1 text-sm text-amber-300">Target: {scoreboard.target}</p>
               )}
             </div>
 
@@ -364,8 +425,9 @@ export function MatchPage() {
           <ul className="mt-4 divide-y divide-slate-800/80">
             {balls.map((ball) => {
               const badge = formatBallBadge(ball);
+              const inningsNum = inningsNumbers[ball.inningsId];
               return (
-                <li key={ball.id} className="flex items-start gap-3 py-3">
+                <li key={`${ball.matchId}-${ball.seq}`} className="flex items-start gap-3 py-3">
                   <span
                     className={`inline-flex h-8 min-w-[2.25rem] shrink-0 items-center justify-center rounded-lg px-2 text-xs font-bold ${badge.className}`}
                   >
@@ -376,9 +438,9 @@ export function MatchPage() {
                       <span className="font-mono font-semibold text-slate-200">
                         {ball.overNumber - 1}.{ball.ballNumber}
                       </span>
-                      {inningsNumberById.has(ball.inningsId) && (
+                      {inningsNum !== undefined && (
                         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
-                          Inn {inningsNumberById.get(ball.inningsId)}
+                          Inn {inningsNum}
                         </span>
                       )}
                       <span>seq #{ball.seq}</span>

@@ -17,6 +17,7 @@ const envSchema = z.object({
     .transform((v) => (v === undefined ? undefined : v === 'true')),
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2500),
   DEMO_MATCH_ID: z.string().trim().min(1).default('demo'),
+  WS_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
 });
 
 const parsed = envSchema.safeParse(process.env);
