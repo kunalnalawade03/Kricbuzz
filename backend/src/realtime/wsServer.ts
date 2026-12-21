@@ -79,7 +79,10 @@ export function attachWebSocketServer(
       return Boolean(found);
     });
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 64 * 1024, // 64 KiB cap protects against oversized malicious frames
+  });
   const rooms = new MatchRoomManager();
   let nextClientId = 1;
 
@@ -147,14 +150,18 @@ export function attachWebSocketServer(
           client.queue.sort((a, b) => a.seq - b.seq);
           const earliestQueuedSeq = client.queue[0].seq;
           if (earliestQueuedSeq > client.lastSentSeq + 1) {
-            await replayBallsFromDb({
+            const recovered = await replayBallsFromDb({
               matchId: client.matchId,
               since: client.lastSentSeq,
               beforeSeq: earliestQueuedSeq,
               pageSize: replayPageSize,
               onBall: sendReplayed,
             });
-            continue;
+            // Only retry the gap check if PostgreSQL actually yielded missing rows
+            // (prevents a spin loop if a non-contiguous seq ever occurred).
+            if (recovered > 0) {
+              continue;
+            }
           }
         }
 
